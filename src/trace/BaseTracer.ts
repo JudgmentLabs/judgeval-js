@@ -75,7 +75,7 @@ export interface ObserveOptions {
    * child of the current trace, when an active parent span exists.
    * Defaults to `false`.
    *
-   * @deprecated Linked traces will be removed in the next major version.
+   * @deprecated Linked traces will be removed in judgeval 2.0.
    * Keep delegated work as nested spans in the parent trace.
    */
   fork?: boolean;
@@ -87,7 +87,7 @@ function warnForkDeprecated(): void {
   if (forkDeprecationWarned) return;
   forkDeprecationWarned = true;
   Logger.warning(
-    "ObserveOptions.fork is deprecated and will be removed in the next major version. Keep delegated work as nested spans in the parent trace.",
+    "ObserveOptions.fork is deprecated and will be removed in judgeval 2.0. Keep delegated work as nested spans in the parent trace.",
   );
 }
 
