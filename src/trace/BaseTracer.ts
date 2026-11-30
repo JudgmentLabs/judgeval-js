@@ -74,8 +74,21 @@ export interface ObserveOptions {
    * If `true`, run the function in a fresh linked trace instead of as a
    * child of the current trace, when an active parent span exists.
    * Defaults to `false`.
+   *
+   * @deprecated Linked traces will be removed in judgeval 2.0.
+   * Keep delegated work as nested spans in the parent trace.
    */
   fork?: boolean;
+}
+
+let forkDeprecationWarned = false;
+
+function warnForkDeprecated(): void {
+  if (forkDeprecationWarned) return;
+  forkDeprecationWarned = true;
+  Logger.warning(
+    "ObserveOptions.fork is deprecated and will be removed in judgeval 2.0. Keep delegated work as nested spans in the parent trace.",
+  );
 }
 
 /**
@@ -554,12 +567,6 @@ export abstract class BaseTracer {
    *   \@Tracer.observe({ spanType: "llm" })
    *   async chat(input: string) { ... }
    * }
-   *
-   * // Fork into a linked trace
-   * const delegate = Tracer.observe(runSubsystem, {
-   *   spanType: "agent",
-   *   fork: true,
-   * });
    * ```
    */
   static observe<TArgs extends unknown[], TReturn>(
@@ -591,6 +598,7 @@ export abstract class BaseTracer {
       recordOutput = true,
       fork = false,
     } = options ?? {};
+    if (fork) warnForkDeprecated();
     const proxy = BaseTracer._getProxyProvider();
     const decorator = (
       innerFunc: (...args: TArgs) => TReturn,
