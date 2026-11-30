@@ -109,11 +109,32 @@ describe("BaseTracer.setPropagatingAttribute", () => {
       const span = exporter
         .getFinishedSpans()
         .find((s) => s.name === "reserved");
-      expect(span?.attributes[AttributeKeys.JUDGMENT_CUSTOMER_ID]).toBeUndefined();
+      expect(
+        span?.attributes[AttributeKeys.JUDGMENT_CUSTOMER_ID],
+      ).toBeUndefined();
       expect(errorSpy).toHaveBeenCalledTimes(1);
     } finally {
       errorSpy.mockRestore();
       cleanup();
+    }
+  });
+});
+
+describe("BaseTracer.observe fork deprecation", () => {
+  test("warns once when fork is used and not for plain observe", () => {
+    const warning = spyOn(Logger, "warning").mockImplementation(() => {});
+    try {
+      BaseTracer.observe(() => "plain", { spanType: "tool" });
+      expect(warning).not.toHaveBeenCalled();
+
+      BaseTracer.observe(() => "a", { fork: true });
+      BaseTracer.observe(() => "b", { fork: true });
+      expect(warning).toHaveBeenCalledTimes(1);
+      expect(warning.mock.calls[0]?.[0]).toContain(
+        "ObserveOptions.fork is deprecated",
+      );
+    } finally {
+      warning.mockRestore();
     }
   });
 });
