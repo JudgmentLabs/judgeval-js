@@ -865,7 +865,8 @@ export abstract class BaseTracer {
    * `judgment.conversation.observation` attribute, which the Conversation
    * view reads. Use it for model calls no integration records.
    * `conversation_id`, `customer_id`, `user_id`, and `usage` default to the
-   * span's session, customer, customer user, and `judgment.usage.*`
+   * span's conversation ID (see {@link setConversationId}), customer,
+   * customer user, and `judgment.usage.*`
    * attributes. One span holds one observation; calling this again replaces
    * it.
    *
@@ -1090,11 +1091,31 @@ export abstract class BaseTracer {
   }
 
   /**
+   * Set the conversation ID (`gen_ai.conversation.id`) on the current active
+   * span.
+   *
+   * Judgment groups model calls into a conversation by this ID. Use one ID per
+   * message history: reuse it for every call that continues the same history,
+   * and give a sub-agent that starts from a fresh history its own ID by calling
+   * this again in its span. The ID is automatically propagated to all child
+   * spans via baggage.
+   *
+   * @param conversationId - The conversation or thread identifier.
+   */
+  static setConversationId(conversationId: string): void {
+    BaseTracer._setPropagatingBaggageKey(
+      AttributeKeys.GEN_AI_CONVERSATION_ID,
+      conversationId,
+    );
+  }
+
+  /**
    * Set the session ID on the current active span.
    *
-   * The ID is automatically propagated to all child spans via baggage.
-   * This method always targets the active span because it modifies
-   * the active context's baggage for propagation.
+   * Groups traces into a session. To group model calls into a conversation,
+   * use {@link setConversationId}. The ID is automatically propagated to all
+   * child spans via baggage. This method always targets the active span
+   * because it modifies the active context's baggage for propagation.
    *
    * @param sessionId - The session identifier.
    */

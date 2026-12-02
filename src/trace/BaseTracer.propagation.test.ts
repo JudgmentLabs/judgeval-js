@@ -138,3 +138,25 @@ describe("BaseTracer.observe fork deprecation", () => {
     }
   });
 });
+
+describe("BaseTracer.setConversationId", () => {
+  test("sets gen_ai.conversation.id on the span and its children, not the session", () => {
+    const { exporter, cleanup } = setupProxy();
+    try {
+      BaseTracer.span("agent", () => {
+        BaseTracer.setConversationId("thread-1");
+        BaseTracer.span("llm", () => {});
+      });
+      const spans = exporter.getFinishedSpans();
+      const attributes = (name: string) =>
+        spans.find((s) => s.name === name)?.attributes ?? {};
+      expect([
+        attributes("agent")[AttributeKeys.GEN_AI_CONVERSATION_ID],
+        attributes("llm")[AttributeKeys.GEN_AI_CONVERSATION_ID],
+        attributes("llm")[AttributeKeys.JUDGMENT_SESSION_ID],
+      ]).toEqual(["thread-1", "thread-1", undefined]);
+    } finally {
+      cleanup();
+    }
+  });
+});
