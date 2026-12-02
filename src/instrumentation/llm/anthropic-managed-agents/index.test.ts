@@ -408,6 +408,31 @@ describe("wrapAnthropicManagedAgents", () => {
     ).toBe(true);
   });
 
+  test("uses the Managed Agents session as the conversation", async () => {
+    const { spans } = await runSession(toolTurn());
+    expect(
+      spans.every(
+        (span) =>
+          span.attributes[AttributeKeys.GEN_AI_CONVERSATION_ID] === SESSION_ID,
+      ),
+    ).toBe(true);
+  });
+
+  test("uses the conversation ID the app set on the trace", async () => {
+    const spans = await BaseTracer.with("chat", async () => {
+      BaseTracer.setConversationId("chat-42");
+      return (await runSession(toolTurn())).spans;
+    });
+    expect(
+      spans
+        .filter((span) => span.name !== "chat")
+        .every(
+          (span) =>
+            span.attributes[AttributeKeys.GEN_AI_CONVERSATION_ID] === "chat-42",
+        ),
+    ).toBe(true);
+  });
+
   test("keeps a turn open while the session waits for a tool result", async () => {
     const { spans } = await runSession([
       event("user.message", 0, { content: text("Search") }),
@@ -526,6 +551,21 @@ describe("wrapAnthropicManagedAgents", () => {
           span.attributes[AttributeKeys.JUDGMENT_SESSION_ID] === SESSION_ID,
       ),
     ]).toEqual([1, true]);
+  });
+
+  test("gives a sub-agent's thread a conversation of its own", async () => {
+    const { spans } = await runSession(
+      delegationTurn(),
+      undefined,
+      specialistThread(),
+    );
+    expect(
+      new Set(
+        spans
+          .filter((span) => span.name === "generate_content")
+          .map((span) => span.attributes[AttributeKeys.GEN_AI_CONVERSATION_ID]),
+      ),
+    ).toEqual(new Set([SESSION_ID, `${SESSION_ID}:${THREAD_ID}`]));
   });
 
   test("records only the latest exchange when a thread is reused", async () => {

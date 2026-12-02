@@ -112,6 +112,7 @@ class SessionRecorder {
   private tools = new Map<string, Span>();
   private delegatedAt = new Map<string, Date>();
   private traceSessionId?: string;
+  private traceConversationId?: string;
   private turn?: {
     span: Span;
     context: Context;
@@ -134,7 +135,8 @@ class SessionRecorder {
         | BetaManagedAgentsSessionThreadAgent
         | undefined;
       parent: () => Context;
-      delegated?: boolean;
+      /** Set for a sub-agent's thread, which has a message history of its own. */
+      thread?: { conversationId: string };
     },
   ) {}
 
@@ -143,13 +145,17 @@ class SessionRecorder {
       "processed_at" in event && event.processed_at
         ? new Date(event.processed_at)
         : new Date();
-    const message = toMessage(event, this.source.delegated ?? false);
+    const message = toMessage(event, this.source.thread !== undefined);
 
     if (message && !this.turn) {
       const parent = this.source.parent();
-      // A session ID the app set on the trace wins over the Managed Agents one.
-      this.traceSessionId = getBaggage(parent)?.getEntry(
+      // IDs the app set on the trace win over the Managed Agents session.
+      const baggage = getBaggage(parent);
+      this.traceSessionId = baggage?.getEntry(
         AttributeKeys.JUDGMENT_SESSION_ID,
+      )?.value;
+      this.traceConversationId = baggage?.getEntry(
+        AttributeKeys.GEN_AI_CONVERSATION_ID,
       )?.value;
       const span = this.startSpan("invoke_agent", "agent", time, parent);
       this.turn = {
@@ -260,13 +266,14 @@ class SessionRecorder {
     repliedAt: Date,
   ): Promise<void> {
     const since = this.delegatedAt.get(threadId) ?? repliedAt;
+    const conversationId = `${this.conversationId()}:${threadId}`;
     const { threads } = this.client.beta.sessions;
     const params = { session_id: this.sessionId };
     const { agent } = await threads.retrieve(threadId, params, READ_OPTIONS);
     const sub = new SessionRecorder(this.client, this.sessionId, {
       agent: () => (agent.type === "agent" ? agent : undefined),
       parent: () => parent,
-      delegated: true,
+      thread: { conversationId },
     });
     for await (const event of threads.events.list(
       threadId,
@@ -355,7 +362,21 @@ class SessionRecorder {
       this.traceSessionId ?? this.sessionId,
       span,
     );
+    BaseTracer.setAttribute(
+      AttributeKeys.GEN_AI_CONVERSATION_ID,
+      this.conversationId(),
+      span,
+    );
     return span;
+  }
+
+  /** A sub-agent's thread is a conversation of its own. */
+  private conversationId(): string {
+    return (
+      this.source.thread?.conversationId ??
+      this.traceConversationId ??
+      this.sessionId
+    );
   }
 }
 
