@@ -62,7 +62,8 @@ const VERIFIER_TIMEOUT_SECONDS = 960;
 
 // Run from the image's WORKDIR, the agent's root, where the package manager
 // puts the command in node_modules/.bin.
-const JUDGEVAL = 'PATH="$PWD/node_modules/.bin:$PATH" judgeval';
+const WITH_BIN = 'PATH="$PWD/node_modules/.bin:$PATH"';
+const JUDGEVAL = `${WITH_BIN} judgeval`;
 
 const SOLVE_SH = `#!/bin/bash
 ${JUDGEVAL} test play /solution/case.json
@@ -186,7 +187,15 @@ function buildImage(root: string, project: string): string {
   // either, every case would only be reported as not scored.
   const runs = spawnSync(
     "docker",
-    ["run", "--rm", "--entrypoint", "bash", image, "-c", "command -v node"],
+    [
+      "run",
+      "--rm",
+      "--entrypoint",
+      "bash",
+      image,
+      "-c",
+      `${WITH_BIN} command -v node`,
+    ],
     { stdio: "ignore" },
   );
   if (runs.status !== 0) {

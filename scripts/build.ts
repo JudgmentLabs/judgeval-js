@@ -57,8 +57,13 @@ await writeFile(
   `#!/usr/bin/env node
 import { existsSync } from "node:fs";
 if (existsSync(".env")) {
-  if (process.loadEnvFile) process.loadEnvFile();
-  else console.error("judgeval: .env is only read on Node 20.12 or later. Export its variables instead.");
+  if (process.loadEnvFile) {
+    try {
+      process.loadEnvFile();
+    } catch (error) {
+      console.error(\`judgeval: could not read .env (\${error.message}). Using exported variables only.\`);
+    }
+  } else console.error("judgeval: .env is only read on Node 20.12 or later. Export its variables instead.");
 }
 const { runCli } = await import("./node/index.mjs");
 process.exit(await runCli(process.argv.slice(2)));
