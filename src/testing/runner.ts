@@ -236,15 +236,17 @@ export function ciMetadata(): Record<string, unknown> {
 }
 
 /** Every item of a paged listing. */
-export async function pages<T>(
-  fetchPage: (offset: number) => Promise<{ next_offset: number | null }>,
-  key: string,
+export async function pages<K extends string, T>(
+  fetchPage: (
+    offset: number,
+  ) => Promise<{ [key in K]: T[] } & { next_offset: number | null }>,
+  key: K,
 ): Promise<T[]> {
   const items: T[] = [];
   let offset: number | null = 0;
   while (offset !== null) {
     const page = await fetchPage(offset);
-    items.push(...(page as unknown as Record<string, T[]>)[key]);
+    items.push(...page[key]);
     offset = page.next_offset;
   }
   return items;
@@ -255,7 +257,7 @@ export async function resolveSuites(
   client: Judgeval,
   wanted: string[],
 ): Promise<Map<string, string>> {
-  const suites = await pages<{ test_suite_id: string; name: string }>(
+  const suites = await pages(
     (offset) => client.testSuites.list(offset),
     "test_suites",
   );
@@ -417,7 +419,7 @@ export async function caseNamesIfFailed(
   failures: number,
 ): Promise<Map<string, string>> {
   if (!failures) return new Map();
-  const cases = await pages<{ case_id: string; name: string | null }>(
+  const cases = await pages(
     (offset) => client.testSuites.listCases(suiteId, { offset }),
     "cases",
   );

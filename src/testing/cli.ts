@@ -2,7 +2,10 @@
 
 import { relative } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { parseArgs, type ParseArgsConfig } from "node:util";
+// Not a named import: `parseArgs` is missing before Node 18.3, and a missing
+// named export would stop the whole SDK from loading there.
+import * as util from "node:util";
+import type { ParseArgsConfig } from "node:util";
 import { JUDGMENT_API_KEY, JUDGMENT_API_URL, JUDGMENT_ORG_ID } from "../env";
 import { JudgmentApiClient } from "../internal/api";
 import { JudgmentApi } from "../internal/api/operations";
@@ -109,7 +112,7 @@ async function chooseProject(): Promise<string> {
 
 /** Ask which of the project's test suites is the baseline, or create one. */
 async function chooseBaselineSuite(client: Judgeval): Promise<string> {
-  const suites = await runner.pages<{ name: string }>(
+  const suites = await runner.pages(
     (offset) => client.testSuites.list(offset),
     "test_suites",
   );
@@ -170,7 +173,11 @@ function caseFile(positionals: string[]): string {
 }
 
 function parseTestArgs(argv: string[]) {
-  return parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
+  return util.parseArgs({
+    args: argv,
+    options: OPTIONS,
+    allowPositionals: true,
+  });
 }
 
 /** One `judgeval test` command as it was called. */

@@ -150,6 +150,18 @@ function buildImage(root: string, project: string): string {
   if (!onPath("docker")) {
     throw new RunnerError("--harbor needs Docker to build the agent's image.");
   }
+  // Each run leaves its cases, tasks and Harbor's logs in the work folder,
+  // inside the build context. Unless Docker is told to skip it, the next
+  // build sends it all and `COPY . .` puts it in the image.
+  const ignoreFile = join(root, ".dockerignore");
+  const ignored =
+    existsSync(ignoreFile) &&
+    readFileSync(ignoreFile, "utf8").includes(`${CONFIG_DIR}/harbor`);
+  if (!ignored) {
+    console.error(
+      `Add ${CONFIG_DIR}/harbor to .dockerignore, so earlier runs' logs stay out of the image.`,
+    );
+  }
   const slug = project
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
