@@ -599,12 +599,14 @@ export abstract class BaseTracer {
       fork = false,
     } = options ?? {};
     if (fork) warnForkDeprecated();
-    const proxy = BaseTracer._getProxyProvider();
     const decorator = (
       innerFunc: (...args: TArgs) => TReturn,
     ): ((...args: TArgs) => TReturn) => {
       const name = spanName ?? innerFunc.name;
       return function (this: unknown, ...args: TArgs): TReturn {
+        // Looked up on each call: a function observed before `Tracer.init`
+        // would otherwise keep the no-op runtime and never record.
+        const proxy = BaseTracer._getProxyProvider();
         const otelTracer = proxy.getTracer(TRACER_NAME);
 
         const shouldFork =

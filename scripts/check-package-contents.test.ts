@@ -25,6 +25,7 @@ describe("package manifest validation", () => {
       new Set([
         "package.json",
         "README.md",
+        "dist/cli.mjs",
         "dist/index.d.ts",
         "dist/index.d.ts.map",
         "dist/node/index.cjs",

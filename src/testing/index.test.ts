@@ -1,4 +1,19 @@
-import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test";
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base";
+import { JudgmentTracerProvider } from "../trace/JudgmentTracerProvider";
+import { Tracer } from "../trace/Tracer";
 import type { JudgmentApiClient } from "../internal/api/client";
 import { Logger } from "../utils/logger";
 import {
@@ -7,6 +22,9 @@ import {
   TestRunsFactory,
   TestSuitesFactory,
   cannedToolResult,
+  currentEnvironment,
+  mockable,
+  useEnvironment,
 } from "./index";
 
 const client = {
@@ -142,4 +160,166 @@ test("the offline-tests deprecation is logged once", async () => {
   warnOfflineTestsDeprecated();
   expect(warning.mock.calls).toEqual([[OFFLINE_TESTS_DEPRECATION]]);
   warning.mockRestore();
+});
+
+/** Answer each request by the first route whose text the URL ends with. */
+function routeFetch(routes: Record<string, unknown>) {
+  globalThis.fetch = mock((url: URL | string) => {
+    const path = String(url).split("?")[0];
+    const route = Object.keys(routes).find((key) => path.endsWith(key));
+    return Promise.resolve(
+      new Response(JSON.stringify(route ? routes[route] : {}), { status: 200 }),
+    );
+  }) as unknown as typeof fetch;
+}
+
+const environment = {
+  tools: { lookup: [{ match: { q: "hi" }, return: { error: "down" } }] },
+};
+
+describe("TestRunsFactory.run", () => {
+  const scored = { cases_total: 2, cases_scored: 2, cases_with_output: 2 };
+  const started = {
+    run_id: "r1",
+    test_suite_version: 1,
+    cases: [
+      { case_id: "c1", input: "hi", headers: {}, environment: "env@1" },
+      { case_id: "c2", input: "yo", headers: {}, environment: null },
+    ],
+    environments: { "env@1": { description: null, definition: environment } },
+  };
+
+  // run refuses to start without a tracer, so every test here has one. It has
+  // no project, so it exports nothing but the spans the tests read.
+  const provider = JudgmentTracerProvider.getInstance();
+  const exporter = new InMemorySpanExporter();
+  let tracer: Tracer;
+  beforeAll(async () => {
+    tracer = await Tracer.init({
+      spanProcessors: [new SimpleSpanProcessor(exporter)],
+    });
+  });
+  afterAll(async () => {
+    provider.deregister(tracer);
+    provider.restoreActive(null);
+    await tracer._tracerProvider.shutdown();
+  });
+
+  test("refuses to start a run before a tracer is active", async () => {
+    const calls = stubFetch({});
+    provider.restoreActive(null);
+    try {
+      await expect(
+        new TestRunsFactory(client, "p1", "proj").run("t1", () => {}),
+      ).rejects.toThrow("Call Tracer.init before testRuns.run");
+      expect(calls).toEqual([]);
+    } finally {
+      tracer.setActive();
+    }
+  });
+
+  test("an observed mockable tool is traced with every argument", () => {
+    const createTicket = Tracer.observe(
+      mockable(function create_ticket(details: object, priority: string) {
+        return [details, priority];
+      }),
+    );
+    createTicket({ summary: "Refund" }, "high");
+    const span = exporter.getFinishedSpans().slice(-1)[0];
+    expect(span?.name).toBe("create_ticket");
+    expect(JSON.parse(String(span?.attributes["judgment.input"]))).toEqual({
+      details: { summary: "Refund" },
+      priority: "high",
+    });
+  });
+
+  test("plays each case in its environment and returns the scored results", async () => {
+    const results = [{ case_id: "c1", passed: true, checks: [] }];
+    routeFetch({
+      "/t1/runs": started,
+      "/runs/r1": scored,
+      "/runs/r1/results": { results },
+    });
+    const seen: unknown[] = [];
+    const progress: unknown[] = [];
+
+    const finished = await new TestRunsFactory(client, "p1", "proj").run(
+      "t1",
+      (testCase, definition) => {
+        seen.push([testCase.case_id, definition, currentEnvironment()]);
+      },
+      { onProgress: (...step) => progress.push(step) },
+    );
+
+    expect(seen).toEqual([
+      ["c1", environment, environment],
+      ["c2", null, null],
+    ]);
+    expect(progress).toEqual([
+      ["ran", 0, 2],
+      ["ran", 1, 2],
+      ["ran", 2, 2],
+      ["scored", 2, 2],
+    ]);
+    expect(finished).toEqual({
+      run_id: "r1",
+      summary: scored,
+      results,
+    } as never);
+  });
+
+  test("plays every case, then throws naming the first case that threw", async () => {
+    routeFetch({ "/t1/runs": started });
+    const played: string[] = [];
+    const boom = new Error("boom");
+
+    const run = new TestRunsFactory(client, "p1", "proj").run(
+      "t1",
+      (testCase) => {
+        played.push(testCase.case_id);
+        if (testCase.case_id === "c1") throw boom;
+      },
+    );
+
+    await expect(run).rejects.toMatchObject({
+      message: "runCase threw on 1 of 2 cases in run r1, first on case c1",
+      cause: boom,
+    });
+    expect(played).toEqual(["c1", "c2"]);
+  });
+
+  test("url swaps the API host for the app's", () => {
+    const runs = new TestRunsFactory(client, "p1", "proj");
+    expect(runs.url("t1", "r1")).toBe(
+      "https://app.example.com/org/org/project/p1/offline-tests/t1/runs/r1",
+    );
+  });
+});
+
+describe("mockable", () => {
+  class ToolError extends Error {}
+  const lookup = mockable(
+    async function lookup(args: { q: string }) {
+      return await Promise.resolve(`real:${args.q}`);
+    },
+    { raises: (message) => new ToolError(message) },
+  );
+
+  test("runs the tool outside a test environment and when no rule matches", async () => {
+    expect(await lookup({ q: "hi" })).toBe("real:hi");
+    expect(await useEnvironment(environment, () => lookup({ q: "yo" }))).toBe(
+      "real:yo",
+    );
+    expect(lookup.name).toBe("lookup");
+  });
+
+  test("answers from the environment, throwing a canned error through raises", async () => {
+    const canned = { tools: { lookup: [{ return: "canned" }] } };
+    expect(await useEnvironment(canned, () => lookup({ q: "hi" }))).toBe(
+      "canned",
+    );
+    await expect(
+      useEnvironment(environment, () => lookup({ q: "hi" })),
+    ).rejects.toEqual(new ToolError("down"));
+  });
 });

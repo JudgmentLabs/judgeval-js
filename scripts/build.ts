@@ -47,8 +47,27 @@ await Promise.all(
 
 await execAsync("bunx tsc -p tsconfig.build.json");
 await mkdir("./dist/node", { recursive: true });
+await writeFile("./dist/node/index.d.ts", 'export * from "../index";\n');
+// The `judgeval` command. It runs the ESM build above rather than a bundle of
+// its own, so the agent it loads shares one copy of the SDK with it. A .env
+// is read before the SDK is, because the SDK reads its settings on import.
+// Node reads it, from 20.12 on; before that the user is told it was not read.
 await writeFile(
-  "./dist/node/index.d.ts",
-  'export * from "../index";\n',
+  "./dist/cli.mjs",
+  `#!/usr/bin/env node
+import { existsSync } from "node:fs";
+if (existsSync(".env")) {
+  if (process.loadEnvFile) {
+    try {
+      process.loadEnvFile();
+    } catch (error) {
+      console.error(\`judgeval: could not read .env (\${error.message}). Using exported variables only.\`);
+    }
+  } else console.error("judgeval: .env is only read on Node 20.12 or later. Export its variables instead.");
+}
+const { runCli } = await import("./node/index.mjs");
+process.exit(await runCli(process.argv.slice(2)));
+`,
+  { mode: 0o755 },
 );
 console.log("✓ Build complete");

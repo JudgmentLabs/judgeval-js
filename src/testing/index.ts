@@ -1,5 +1,11 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import type { JudgmentApiClient } from "../internal/api/client";
+import { JudgevalAPIError } from "../sql/client";
+import { getTraceRuntime } from "../trace/runtime";
+import { Tracer } from "../trace/Tracer";
+import { pLimit } from "../utils/p-limit";
+import { sleep } from "../utils/sleep";
 
 /** How a judge's output must compare to `expected` for the check to pass. */
 export type CheckOp =
@@ -146,6 +152,175 @@ export function cannedToolResult(
   return rule ? structuredClone(rule.return) : NO_MATCH;
 }
 
+/**
+ * Runs your agent on one case. Receives the case and the definition of the
+ * test environment it names, or `null` when it names none. May be async.
+ */
+export type RunCase = (
+  testCase: StartedCase,
+  environment: EnvironmentDefinition | null,
+) => unknown;
+
+/** What `testRuns.run` reports progress on: cases played, then cases scored. */
+export type RunStage = "ran" | "scored";
+
+/** Thrown by `testRuns.run` when cases are still unscored after `timeoutSeconds`. */
+export class TestRunTimeoutError extends Error {}
+
+/**
+ * State every loaded copy of judgeval shares. The package's ESM and CommonJS
+ * builds are separate copies, and `judgeval test run` (ESM) may load an agent
+ * that uses the other one.
+ */
+interface SharedTesting {
+  environment: AsyncLocalStorage<EnvironmentDefinition | null>;
+  copies: { Tracer: typeof Tracer; hasActiveTracer: () => boolean }[];
+}
+
+const SHARED = Symbol.for("judgeval.testing");
+const globals = globalThis as { [SHARED]?: SharedTesting };
+const shared = (globals[SHARED] ??= {
+  environment: new AsyncLocalStorage(),
+  copies: [],
+});
+shared.copies.push({
+  Tracer,
+  hasActiveTracer: () => getTraceRuntime().getActiveTracer() !== null,
+});
+
+/** Whether any loaded copy of judgeval has an active tracer. */
+export function hasActiveTracer(): boolean {
+  return shared.copies.some((copy) => copy.hasActiveTracer());
+}
+
+/**
+ * The `Tracer` of the judgeval copy the agent traces with: the copy that has
+ * an active tracer, or the one loaded last when none has. The agent's copy
+ * loads after the command's own, so it comes first.
+ */
+export function agentTracer(): typeof Tracer {
+  const copies = [...shared.copies].reverse();
+  return (copies.find((copy) => copy.hasActiveTracer()) ?? copies[0]).Tracer;
+}
+
+/**
+ * The test environment of the case being run, or `null`.
+ *
+ * `null` outside a test run, and for a case that names no environment. Read
+ * its `seed` to set up the data the case starts from.
+ */
+export function currentEnvironment(): EnvironmentDefinition | null {
+  return shared.environment.getStore() ?? null;
+}
+
+/**
+ * Run `fn` in a test environment.
+ *
+ * `judgeval.testRuns.run` does this around each case. To play a case
+ * yourself, call `playCase`, which also tags the trace with the case.
+ */
+export function useEnvironment<T>(
+  definition: EnvironmentDefinition | null,
+  fn: () => T,
+): T {
+  return shared.environment.run(definition, fn);
+}
+
+/**
+ * Run your agent on one case of a started run.
+ *
+ * Tags the trace with the run and the case, and runs `runCase` in the case's
+ * test environment. `judgeval.testRuns.run` does this for each case; call it
+ * yourself to play a case somewhere that method cannot reach, such as a
+ * container that was handed one case.
+ */
+export async function playCase(
+  runId: string,
+  testCase: StartedCase,
+  definition: EnvironmentDefinition | null,
+  runCase: RunCase,
+): Promise<void> {
+  await agentTracer().testCase(runId, testCase.case_id, () =>
+    useEnvironment(definition, () => runCase(testCase, definition)),
+  );
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Let a test environment answer this tool instead of running it.
+ *
+ * While a test case runs in an environment that has a matching rule for the
+ * tool, a call returns the rule's canned result and the function does not
+ * run. Every other call runs the function: in production, in a case with no
+ * environment, and when no rule matches. Rules are matched as in
+ * `cannedToolResult`, against the call's first argument when it is an object;
+ * a tool that takes anything else is matched only by rules with no `match`.
+ * The tool's name is the function's name unless `name` is given.
+ *
+ * A tool that fails by throwing takes `raises`: a canned `{ error: message }`
+ * then throws `raises(message)` instead of being returned.
+ *
+ * Declare the tool `async` if its callers use the promise it returns: a
+ * canned result is wrapped in a promise only for an `async` function.
+ *
+ * @example
+ * ```typescript
+ * const createTicket = Tracer.observe(
+ *   mockable(async function create_ticket(args: { summary: string }) {
+ *     return ticketService.create(args.summary);
+ *   }),
+ *   { spanType: "tool" },
+ * );
+ * ```
+ *
+ * Wrap it in `Tracer.observe` so a canned result is traced like a real one.
+ * It reaches tool functions called in the agent's own process, not tools
+ * served by another process.
+ */
+export function mockable<A extends unknown[], R>(
+  tool: (...args: A) => R,
+  options: { name?: string; raises?: (message: string) => Error } = {},
+): (...args: A) => R {
+  const toolName = options.name ?? tool.name;
+
+  function canned(args: A): unknown {
+    const definition = currentEnvironment();
+    if (!definition) return NO_MATCH;
+    const result = cannedToolResult(
+      definition,
+      toolName,
+      isRecord(args[0]) ? args[0] : {},
+    );
+    const isError = isRecord(result) && Object.keys(result).join() === "error";
+    if (options.raises && isError) throw options.raises(String(result.error));
+    return result;
+  }
+
+  // Only an `async` function is known to return a promise, so only its
+  // canned results and errors are wrapped in one.
+  // ponytail: read off the constructor's name, which compiling below ES2017
+  // loses; take an `async` option if that target ever matters.
+  const isAsync = tool.constructor.name === "AsyncFunction";
+  const wrapper = function (this: unknown, ...args: A): unknown {
+    let result: unknown;
+    try {
+      result = canned(args);
+    } catch (error) {
+      if (!isAsync) throw error;
+      return Promise.reject(error);
+    }
+    if (result === NO_MATCH) return tool.apply(this, args);
+    return isAsync ? Promise.resolve(result) : result;
+  };
+  // The name Tracer.observe gives the tool's span, and the source it reads
+  // the argument names from: the wrapper's own would be one `args`.
+  Object.defineProperty(wrapper, "name", { value: tool.name });
+  wrapper.toString = () => tool.toString();
+  return wrapper as (...args: A) => R;
+}
+
 export interface TestRun {
   run_id: string;
   test_suite_id: string;
@@ -176,9 +351,42 @@ export interface TestResults {
       passed: boolean;
       reason: string | null;
       error_message: string | null;
+      /** The judge's name, or `null` if the judge was deleted. */
+      judge_name?: string | null;
     })[];
   }[];
 }
+
+export type CaseResult = TestResults["results"][number];
+
+/** A run whose cases have all been played and scored. */
+export interface FinishedRun {
+  run_id: string;
+  summary: TestRun;
+  results: CaseResult[];
+}
+
+export interface StartRunOptions {
+  case_filter?: CaseFilter;
+  candidate?: string;
+  candidate_meta?: Record<string, unknown>;
+  trigger?: "manual" | "ci" | "schedule" | "api";
+}
+
+export interface RunOptions extends StartRunOptions {
+  /** How many cases to run at a time. Default 4. */
+  maxConcurrency?: number;
+  /** Seconds to wait for scores after the last case was played. Default 900. */
+  timeoutSeconds?: number;
+  /**
+   * Called as the run moves along: with `"ran"` when the run starts and after
+   * each case is played, and with `"scored"` each time the scores are checked.
+   */
+  onProgress?: (stage: RunStage, done: number, total: number) => void;
+}
+
+/** Milliseconds between checks on whether a run's cases are scored. */
+export const POLL_MS = 5000;
 
 type Page<K extends string, T> = { [key in K]: T[] } & {
   next_offset: number | null;
@@ -204,7 +412,11 @@ class ProjectTestSuitesClient {
       throw new Error(`Invalid id in API path: ${path}`);
     }
     if (!this._projectId) {
-      throw new Error(`Project '${this._projectName}' not found`);
+      throw new JudgevalAPIError(
+        404,
+        "project_not_found",
+        `Project '${this._projectName}' not found`,
+      );
     }
     const url = new URL(
       `${this._client.getBaseUrl()}/v1/projects/${this._projectId}/${this._resource}${path}`,
@@ -222,7 +434,11 @@ class ProjectTestSuitesClient {
       body: method === "GET" ? undefined : JSON.stringify(options.body ?? {}),
     });
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+      throw new JudgevalAPIError(
+        response.status,
+        "http_error",
+        `HTTP ${response.status}: ${await response.text()}`,
+      );
     }
     return (await response.json()) as T;
   }
@@ -406,15 +622,132 @@ export class TestRunsFactory extends ProjectTestSuitesClient {
    */
   start(
     testSuiteId: string,
-    options: {
-      case_filter?: CaseFilter;
-      candidate?: string;
-      candidate_meta?: Record<string, unknown>;
-      trigger?: "manual" | "ci" | "schedule" | "api";
-      stored_traces?: boolean;
-    } = {},
+    options: StartRunOptions & { stored_traces?: boolean } = {},
   ): Promise<StartedRun> {
     return this.call("POST", `/${testSuiteId}/runs`, { body: options });
+  }
+
+  /**
+   * Start a run, play every case through your agent, and wait for the scores.
+   *
+   * `runCase(testCase, environment)` runs your agent on one case; it may be
+   * async. It is called inside `Tracer.testCase`, so the trace it produces is
+   * attached to the case. `environment` is the case's own copy of the test
+   * environment definition it names, or `null`. Tools wrapped in `mockable`
+   * answer from it without any code in `runCase`; load its `seed` yourself.
+   *
+   * Call this outside any active span: each case must be its own trace.
+   *
+   * Every case is played even if `runCase` throws on one; an error naming the
+   * first such case is thrown afterwards, with the case's error as its
+   * `cause`. Throws `TestRunTimeoutError` when cases are still unscored
+   * `timeoutSeconds` after the last one was played, which usually means a
+   * case produced no trace.
+   *
+   * A case with no checks has `passed` `null`: it neither passed nor failed.
+   *
+   * @example
+   * ```typescript
+   * const finished = await judgeval.testRuns.run(
+   *   testSuiteId,
+   *   (testCase) => supportAgent(testCase.input),
+   *   { candidate: "sonnet" },
+   * );
+   * const failed = finished.results.filter((r) => r.passed === false);
+   * ```
+   */
+  async run(
+    testSuiteId: string,
+    runCase: RunCase,
+    options: RunOptions = {},
+  ): Promise<FinishedRun> {
+    const {
+      maxConcurrency = 4,
+      timeoutSeconds = 900,
+      onProgress = () => {},
+      ...startOptions
+    } = options;
+    // Cases are tagged through the tracer's context, which does not exist
+    // before the tracer does: their traces would never be scored.
+    if (!hasActiveTracer()) {
+      throw new Error(
+        "Call Tracer.init before testRuns.run, not inside runCase: a case " +
+          "whose tracer starts later is never scored.",
+      );
+    }
+    const limit = pLimit(maxConcurrency);
+    const run = await this.start(testSuiteId, startOptions);
+    const runId = run.run_id;
+    const environments = run.environments ?? {};
+    const total = run.cases.length;
+    let played = 0;
+    onProgress("ran", 0, total);
+
+    const outcomes = await Promise.allSettled(
+      run.cases.map((testCase) =>
+        limit(async () => {
+          const name = testCase.environment;
+          // A copy, so a case that changes its environment cannot reach another.
+          const definition = name
+            ? structuredClone(environments[name].definition)
+            : null;
+          try {
+            await playCase(runId, testCase, definition, runCase);
+          } finally {
+            onProgress("ran", ++played, total);
+          }
+        }),
+      ),
+    );
+    await agentTracer().forceFlush();
+    const failed = outcomes.flatMap((outcome, index) =>
+      outcome.status === "rejected"
+        ? [{ caseId: run.cases[index].case_id, cause: outcome.reason }]
+        : [],
+    );
+    if (failed.length > 0) {
+      throw Object.assign(
+        new Error(
+          `runCase threw on ${failed.length} of ${total} cases in run ` +
+            `${runId}, first on case ${failed[0].caseId}`,
+        ),
+        { cause: failed[0].cause },
+      );
+    }
+
+    const deadline = Date.now() + timeoutSeconds * 1000;
+    let summary = await this.get(runId);
+    while (summary.cases_scored < summary.cases_total) {
+      onProgress("scored", summary.cases_scored, summary.cases_total);
+      if (Date.now() > deadline) {
+        throw new TestRunTimeoutError(
+          `Run ${runId} is unfinished after ${timeoutSeconds}s: ` +
+            `${summary.cases_with_output}/${summary.cases_total} traces arrived and ` +
+            `${summary.cases_scored}/${summary.cases_total} cases are scored`,
+        );
+      }
+      await sleep(POLL_MS);
+      summary = await this.get(runId);
+    }
+    onProgress("scored", summary.cases_scored, summary.cases_total);
+    return {
+      run_id: runId,
+      summary,
+      results: (await this.results(runId)).results,
+    };
+  }
+
+  /** The run's page in the Judgment app, or `null` when the app's address is unknown. */
+  url(testSuiteId: string, runId: string): string | null {
+    // ponytail: the app's host is the API's with "api." swapped for "app.";
+    // take the address from the server once the start-run response returns it.
+    const api = this._client.getBaseUrl();
+    const app = api.replace(/\bapi\./, "app.");
+    if (app === api || !this._projectId) return null;
+    return (
+      `${app.replace(/\/+$/, "")}/org/${this._client.getOrganizationId()}` +
+      `/project/${this._projectId}/offline-tests/${testSuiteId}/runs/${runId}`
+    );
   }
 
   list(
