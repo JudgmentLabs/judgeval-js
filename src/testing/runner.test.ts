@@ -21,6 +21,7 @@ import {
   loadConfig,
   loadRun,
   report,
+  runSuite,
   summary,
 } from "./runner";
 
@@ -247,5 +248,43 @@ describe("environment files", () => {
 test("a Harbor task passes credentials on by name, never by value", () => {
   expect(taskToml("c1", "judgment-test-demo", ["JUDGMENT_API_KEY"])).toContain(
     'JUDGMENT_API_KEY = "${JUDGMENT_API_KEY:-}"',
+  );
+});
+
+test("a retry reruns only the failed cases, and a case that then passes counts as passed", async () => {
+  const filters: unknown[] = [];
+  const passed = (case_id: string) => ({ case_id, passed: true, checks: [] });
+  const client = {
+    testRuns: {
+      url: () => null,
+      run: (
+        _suite: string,
+        _runCase: unknown,
+        options: { case_filter?: unknown },
+      ) => {
+        filters.push(options.case_filter);
+        const retry = options.case_filter !== undefined;
+        return Promise.resolve({
+          run_id: retry ? "r2" : "r1",
+          results: retry
+            ? [passed("c2")]
+            : [passed("c1"), failedCase, { ...failedCase, case_id: "c4" }],
+        });
+      },
+    },
+    testSuites: {
+      listCases: () => Promise.resolve({ cases: [], next_offset: null }),
+    },
+  } as unknown as Judgeval;
+
+  const result = await runSuite(client, "s1", "Baseline", () => {}, true, {});
+
+  expect(filters).toEqual([
+    undefined,
+    { kind: "case_ids", case_ids: ["c2", "c4"] },
+  ]);
+  expect(result.failures).toBe(1);
+  expect(result.text.split("\n")[0]).toBe(
+    "Baseline: 2 passed, 1 failed, 3 total",
   );
 });

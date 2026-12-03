@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import type { JudgmentApiClient } from "../internal/api/client";
+import { JudgevalAPIError } from "../sql/client";
 import { getTraceRuntime } from "../trace/runtime";
 import { Tracer } from "../trace/Tracer";
 import { pLimit } from "../utils/p-limit";
@@ -299,6 +300,8 @@ export function mockable<A extends unknown[], R>(
 
   // Only an `async` function is known to return a promise, so only its
   // canned results and errors are wrapped in one.
+  // ponytail: read off the constructor's name, which compiling below ES2017
+  // loses; take an `async` option if that target ever matters.
   const isAsync = tool.constructor.name === "AsyncFunction";
   const wrapper = function (this: unknown, ...args: A): unknown {
     let result: unknown;
@@ -407,7 +410,11 @@ class ProjectTestSuitesClient {
       throw new Error(`Invalid id in API path: ${path}`);
     }
     if (!this._projectId) {
-      throw new Error(`Project '${this._projectName}' not found`);
+      throw new JudgevalAPIError(
+        404,
+        "project_not_found",
+        `Project '${this._projectName}' not found`,
+      );
     }
     const url = new URL(
       `${this._client.getBaseUrl()}/v1/projects/${this._projectId}/${this._resource}${path}`,
@@ -425,7 +432,11 @@ class ProjectTestSuitesClient {
       body: method === "GET" ? undefined : JSON.stringify(options.body ?? {}),
     });
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+      throw new JudgevalAPIError(
+        response.status,
+        "http_error",
+        `HTTP ${response.status}: ${await response.text()}`,
+      );
     }
     return (await response.json()) as T;
   }

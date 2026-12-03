@@ -24,7 +24,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { parseEnv } from "node:util";
+// Not a named import: `parseEnv` is missing before Node 20.12, and a missing
+// named export would stop the whole SDK from loading there.
+import * as util from "node:util";
 import { Judgeval } from "../Judgeval";
 import {
   CONFIG_DIR,
@@ -205,7 +207,7 @@ export async function runSuites(
   // are passed on: an empty JUDGMENT_API_URL would replace the default one.
   const envFile = join(root, ".env");
   const fromFile = existsSync(envFile)
-    ? parseEnv(readFileSync(envFile, "utf8"))
+    ? util.parseEnv(readFileSync(envFile, "utf8"))
     : {};
   for (const [name, value] of Object.entries(fromFile)) {
     process.env[name] ??= value;

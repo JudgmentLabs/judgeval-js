@@ -7,6 +7,7 @@ import { JUDGMENT_API_KEY, JUDGMENT_API_URL, JUDGMENT_ORG_ID } from "../env";
 import { JudgmentApiClient } from "../internal/api";
 import { JudgmentApi } from "../internal/api/operations";
 import { Judgeval } from "../Judgeval";
+import { JudgevalAPIError } from "../sql/client";
 import { VERSION } from "../version";
 import * as environments from "./environments";
 import * as harbor from "./harbor";
@@ -168,99 +169,133 @@ function caseFile(positionals: string[]): string {
   return file;
 }
 
-/** Run one `judgeval test` command. Returns its exit code. */
-async function test(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    options: OPTIONS,
-    allowPositionals: true,
-  });
-  const [command, ...rest] = positionals;
-  const root = process.cwd();
-  const suites = values.suite ?? [];
-  if (values.help || !command) {
-    console.log(USAGE);
-    return values.help ? 0 : 2;
-  }
+function parseTestArgs(argv: string[]) {
+  return parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
+}
 
-  switch (command) {
-    case "init":
-      await testInit(values.project, suites);
-      return 0;
-    case "run": {
-      const retry = values["retry-failures"] ?? false;
-      if (values.harbor && retry) {
-        throw new UsageError(
-          "--retry-failures does not work with --harbor yet.",
-        );
-      }
-      const concurrency = positiveNumber(
-        "concurrency",
-        values.concurrency ?? "4",
-        true,
-      );
-      const failures = values.harbor
-        ? await harbor.runSuites(root, suites, values.candidate, concurrency)
-        : await runner.runSuites(
-            root,
-            suites,
-            values.candidate,
-            retry,
-            concurrency,
-          );
-      if (failures > 0) console.error(`${failures} test case(s) failed`);
-      return failures > 0 ? 1 : 0;
-    }
-    case "start": {
-      if (!values.out)
-        throw new UsageError("Pass --out: a new or empty folder.");
-      const lines = await runner.startSuites(
+/** One `judgeval test` command as it was called. */
+interface Invocation {
+  root: string;
+  suites: string[];
+  values: ReturnType<typeof parseTestArgs>["values"];
+  /** The arguments after the command's name. */
+  rest: string[];
+}
+
+const printLines = (lines: string[]) =>
+  lines.forEach((line) => console.log(line));
+
+async function runCommand(invocation: Invocation): Promise<number> {
+  const { root, suites, values } = invocation;
+  const retry = values["retry-failures"] ?? false;
+  if (values.harbor && retry) {
+    throw new UsageError("--retry-failures does not work with --harbor yet.");
+  }
+  const concurrency = positiveNumber(
+    "concurrency",
+    values.concurrency ?? "4",
+    true,
+  );
+  const failures = values.harbor
+    ? await harbor.runSuites(root, suites, values.candidate, concurrency)
+    : await runner.runSuites(
         root,
         suites,
         values.candidate,
-        values.out,
+        retry,
+        concurrency,
       );
-      lines.forEach((line) => console.log(line));
-      return 0;
-    }
-    case "play":
-      await runner.play(root, caseFile(rest));
-      return 0;
-    case "result": {
-      const timeout = positiveNumber("timeout", values.timeout ?? "900", false);
-      const result = await runner.waitForResult(
-        await projectClient(),
-        runner.readCase(caseFile(rest)),
-        timeout,
-      );
-      if (result.passed !== false) return 0;
-      runner.failedCheckLines(result).forEach((line) => console.error(line));
-      return 1;
-    }
-    case "env": {
-      const [action, ...names] = rest;
-      if (action === "push") {
-        const print = (line: string) => console.log(line);
-        await environments.push(await projectClient(), root, names, print);
-      } else if (action === "pull") {
-        const lines = await environments.pull(
-          await projectClient(),
-          root,
-          names,
-          values.force,
-        );
-        lines.forEach((line) => console.log(line));
-      } else if (action === "status") {
-        const lines = await environments.status(await projectClient(), root);
-        lines.forEach((line) => console.log(line));
-      } else {
-        throw new UsageError("`judgeval test env` takes push, pull or status.");
-      }
-      return 0;
-    }
-    default:
-      throw new UsageError(`No such command: judgeval test ${command}`);
+  if (failures > 0) console.error(`${failures} test case(s) failed`);
+  return failures > 0 ? 1 : 0;
+}
+
+async function startCommand(invocation: Invocation): Promise<number> {
+  const { root, suites, values } = invocation;
+  if (!values.out) throw new UsageError("Pass --out: a new or empty folder.");
+  printLines(
+    await runner.startSuites(root, suites, values.candidate, values.out),
+  );
+  return 0;
+}
+
+async function resultCommand(invocation: Invocation): Promise<number> {
+  const { values, rest } = invocation;
+  const timeout = positiveNumber("timeout", values.timeout ?? "900", false);
+  const result = await runner.waitForResult(
+    await projectClient(),
+    runner.readCase(caseFile(rest)),
+    timeout,
+  );
+  if (result.passed !== false) return 0;
+  runner.failedCheckLines(result).forEach((line) => console.error(line));
+  return 1;
+}
+
+/** `judgeval test env ACTION [NAME...]`, by action. */
+const ENV_ACTIONS = new Map<
+  string,
+  (client: Judgeval, names: string[], invocation: Invocation) => Promise<void>
+>([
+  // Printed as each is published, so a failure part-way shows what was sent.
+  [
+    "push",
+    (client, names, { root }) =>
+      environments.push(client, root, names, (line) => console.log(line)),
+  ],
+  [
+    "pull",
+    async (client, names, { root, values }) =>
+      printLines(await environments.pull(client, root, names, values.force)),
+  ],
+  [
+    "status",
+    async (client, _names, { root }) =>
+      printLines(await environments.status(client, root)),
+  ],
+]);
+
+async function envCommand(invocation: Invocation): Promise<number> {
+  const [name, ...names] = invocation.rest;
+  const action = ENV_ACTIONS.get(name);
+  if (!action) {
+    throw new UsageError("`judgeval test env` takes push, pull or status.");
   }
+  await action(await projectClient(), names, invocation);
+  return 0;
+}
+
+/** Each `judgeval test` command, returning its exit code. */
+const COMMANDS = new Map<string, (invocation: Invocation) => Promise<number>>([
+  [
+    "init",
+    async ({ values, suites }) => (await testInit(values.project, suites), 0),
+  ],
+  ["run", runCommand],
+  ["start", startCommand],
+  [
+    "play",
+    async ({ root, rest }) => (await runner.play(root, caseFile(rest)), 0),
+  ],
+  ["result", resultCommand],
+  ["env", envCommand],
+]);
+
+/** Run one `judgeval test` command. Returns its exit code. */
+async function test(argv: string[]): Promise<number> {
+  const { values, positionals } = parseTestArgs(argv);
+  const [name, ...rest] = positionals;
+  if (values.help || !name) {
+    console.log(USAGE);
+    return values.help ? 0 : 2;
+  }
+  const command = COMMANDS.get(name);
+  if (!command) throw new UsageError(`No such command: judgeval test ${name}`);
+  return await command({
+    root: process.cwd(),
+    suites: values.suite ?? [],
+    values,
+    rest,
+  });
 }
 
 /**
@@ -276,12 +311,13 @@ export async function runCli(argv: string[]): Promise<number> {
     }
     if (argv[0] === "test") return await test(argv.slice(1));
     console.log(USAGE);
-    return argv.length === 0 || argv.includes("--help") ? 0 : 2;
+    return argv.includes("--help") || argv.includes("-h") ? 0 : 2;
   } catch (error) {
     const fixable =
       error instanceof UsageError ||
       error instanceof runner.RunnerError ||
       error instanceof TestRunTimeoutError ||
+      error instanceof JudgevalAPIError ||
       (error as { code?: string }).code?.startsWith("ERR_PARSE_ARGS");
     // Anything else is the agent's own error, or a bug: the stack and its
     // cause are what the user needs.

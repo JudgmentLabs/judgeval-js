@@ -90,7 +90,8 @@ export async function run(
 /** Something the person running the command can fix; shown without a stack trace. */
 export class RunnerError extends Error {}
 
-function readJson(path: string): unknown {
+/** A JSON file's contents, or a `RunnerError` naming the file. */
+export function readJson(path: string): unknown {
   try {
     return JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
@@ -159,22 +160,31 @@ export function loadConfig(root: string): {
   return { project, suites };
 }
 
-/** Let Node import the project's TypeScript the way the project does. */
-async function registerTypeScript(root: string): Promise<void> {
+/**
+ * Let Node import the project's TypeScript the way the project does. Returns
+ * whether something that runs any TypeScript took it on.
+ */
+async function registerTypeScript(root: string): Promise<boolean> {
   // Bun runs TypeScript itself. On Node, tsx handles everything a project's
   // TypeScript may use; without it, Node 22.18+ still runs files that only
-  // need their types removed.
-  if ("Bun" in globalThis) return;
+  // need their types removed and that import with full file names.
+  if ("Bun" in globalThis) return true;
   const projectRequire = createRequire(join(root, "package.json"));
+  let registered = false;
   for (const api of ["tsx/esm/api", "tsx/cjs/api"]) {
     try {
       const tsx = await import(pathToFileURL(projectRequire.resolve(api)).href);
       tsx.register();
+      registered = true;
     } catch {
       // The project has no tsx.
     }
   }
+  return registered;
 }
+
+/** What Node reports when it cannot run a TypeScript file, or resolve its imports, by itself. */
+const NEEDS_TSX = ["ERR_UNKNOWN_FILE_EXTENSION", "ERR_MODULE_NOT_FOUND"];
 
 /** The `run` function that `.judgment/run.ts` exports. */
 export async function loadRun(root: string): Promise<RunCase> {
@@ -184,17 +194,19 @@ export async function loadRun(root: string): Promise<RunCase> {
       `No ${CONFIG_DIR}/run.ts in ${root}. Run \`judgeval test init\` here first.`,
     );
   }
-  if (/\.m?ts$/.test(path)) await registerTypeScript(root);
+  const isTypeScript = /\.m?ts$/.test(path);
+  const handled = isTypeScript && (await registerTypeScript(root));
   let module: { run?: unknown; default?: { run?: unknown } };
   try {
     module = await import(pathToFileURL(path).href);
   } catch (error) {
-    if ((error as { code?: string }).code !== "ERR_UNKNOWN_FILE_EXTENSION") {
+    const { code, message } = error as { code?: string; message?: string };
+    if (!isTypeScript || handled || !NEEDS_TSX.includes(code ?? "")) {
       throw error;
     }
     throw new RunnerError(
-      `Node cannot load ${path}. Add tsx to the project (\`npm install -D tsx\`), ` +
-        "use Node 22.18 or later, or run the command with Bun.",
+      `Node cannot load ${path}: ${message}\n` +
+        "Add tsx to the project (`npm install -D tsx`), or run the command with Bun.",
     );
   }
   // A file loaded as CommonJS has its exports under `default`.

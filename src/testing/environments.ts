@@ -18,18 +18,12 @@
  * without changing either.
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Judgeval } from "../Judgeval";
 import type { EnvironmentDefinition, TestEnvironment } from "./index";
-import { CONFIG_DIR, RunnerError } from "./runner";
+import { CONFIG_DIR, RunnerError, readJson } from "./runner";
 
 export const ENVIRONMENTS_DIR = `${CONFIG_DIR}/environments`;
 const DEFINITION_KEYS = ["tools", "seed"] as const;
@@ -43,12 +37,7 @@ interface EnvironmentFile {
 
 /** An environment file's description and definition. */
 function read(path: string): EnvironmentFile {
-  let data: unknown;
-  try {
-    data = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    throw new RunnerError(`${path} is not valid JSON: ${String(error)}`);
-  }
+  const data = readJson(path);
   if (typeof data !== "object" || data === null || Array.isArray(data)) {
     throw new RunnerError(`${path} must hold a JSON object.`);
   }
