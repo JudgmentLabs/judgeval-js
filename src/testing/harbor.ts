@@ -1,0 +1,254 @@
+/**
+ * `judgeval test run --harbor`: play each case in its own container, with Harbor.
+ *
+ * Harbor (https://harborframework.com) runs a folder of tasks, each in a fresh
+ * container, and scores each with a verifier. Here every test case becomes a
+ * task. The container is the agent's own image, built from the `Dockerfile` at
+ * its root. Harbor's `oracle` agent runs the task's `solve.sh`, which plays
+ * the case with `judgeval test play`; the verifier waits for the case's score
+ * with `judgeval test result` and writes it as Harbor's reward.
+ *
+ * Harbor and Docker are only needed on the machine that runs this, and the
+ * image only needs judgeval installed. Credentials reach the containers as
+ * environment variables, named in each `task.toml` but never written to it.
+ */
+
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { parseEnv } from "node:util";
+import { Judgeval } from "../Judgeval";
+import {
+  CONFIG_DIR,
+  RunnerError,
+  caseNamesIfFailed,
+  emit,
+  handOver,
+  link,
+  report,
+  resolveSuites,
+  runOptions,
+  summary,
+  wantedSuites,
+  type HandedOverCase,
+} from "./runner";
+
+/**
+ * The variables every container needs to reach Judgment. Those in the agent's
+ * `.env` are passed on too.
+ */
+const JUDGMENT_VARIABLES = [
+  "JUDGMENT_API_KEY",
+  "JUDGMENT_ORG_ID",
+  "JUDGMENT_API_URL",
+];
+
+/**
+ * Seconds the verifier may wait for a score: `judgeval test result`'s own
+ * 900-second wait, plus time to start.
+ */
+const VERIFIER_TIMEOUT_SECONDS = 960;
+
+// Run from the image's WORKDIR, the agent's root, where the package manager
+// puts the command in node_modules/.bin.
+const JUDGEVAL = 'PATH="$PWD/node_modules/.bin:$PATH" judgeval';
+
+const SOLVE_SH = `#!/bin/bash
+${JUDGEVAL} test play /solution/case.json
+`;
+
+// `judgeval test result` exits 0 for a pass and 1 for a fail. On any other
+// exit no reward is written, and Harbor reports the trial as an error.
+const TEST_SH = `#!/bin/bash
+${JUDGEVAL} test result /tests/case.json
+code=$?
+[ $code -le 1 ] && echo $((1 - code)) > /logs/verifier/reward.txt
+exit 0
+`;
+
+const onPath = (command: string): boolean =>
+  spawnSync(command, ["--version"], { stdio: "ignore" }).error === undefined;
+
+/** How to start Harbor: installed, or else fetched by uv. */
+function harborCommand(): string[] {
+  if (onPath("harbor")) return ["harbor"];
+  if (onPath("uvx")) return ["uvx", "--from", "harbor", "harbor"];
+  throw new RunnerError(
+    "--harbor needs Harbor: `uv tool install harbor`, or install uv so it can fetch it.",
+  );
+}
+
+export function taskToml(
+  caseId: string,
+  image: string,
+  variables: string[],
+): string {
+  // ${NAME:-} is read from the environment Harbor runs in.
+  const passedOn = variables
+    .map((name) => `${name} = "\${${name}:-}"`)
+    .join("\n");
+  return `schema_version = "1.4"
+
+[task]
+name = "judgment/${caseId}"
+
+[environment]
+docker_image = "${image}"
+
+[environment.env]
+${passedOn}
+
+[verifier]
+timeout_sec = ${VERIFIER_TIMEOUT_SECONDS}
+`;
+}
+
+/** One Harbor task for the case in `caseFile`. */
+export function writeTask(
+  tasks: string,
+  caseFile: string,
+  image: string,
+  variables: string[],
+): void {
+  const handedOver: HandedOverCase = JSON.parse(readFileSync(caseFile, "utf8"));
+  const testCase = handedOver.case;
+  const task = join(tasks, testCase.case_id);
+  const scripts = [
+    ["solution", "solve.sh", SOLVE_SH],
+    ["tests", "test.sh", TEST_SH],
+  ];
+  for (const [folder, name, script] of scripts) {
+    mkdirSync(join(task, folder), { recursive: true });
+    copyFileSync(caseFile, join(task, folder, "case.json"));
+    writeFileSync(join(task, folder, name), script);
+  }
+  writeFileSync(join(task, "instruction.md"), JSON.stringify(testCase.input));
+  writeFileSync(
+    join(task, "task.toml"),
+    taskToml(testCase.case_id, image, variables),
+  );
+}
+
+/** Build the agent's image from the `Dockerfile` at its root. Returns its name. */
+function buildImage(root: string, project: string): string {
+  if (!existsSync(join(root, "Dockerfile"))) {
+    throw new RunnerError(
+      `--harbor needs a Dockerfile in ${root} whose WORKDIR is the agent's root ` +
+        "and that installs judgeval.",
+    );
+  }
+  if (!onPath("docker")) {
+    throw new RunnerError("--harbor needs Docker to build the agent's image.");
+  }
+  const slug = project
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  const image = `judgment-test-${slug}`;
+  const built = spawnSync("docker", ["build", "-q", "-t", image, root], {
+    stdio: "inherit",
+  });
+  if (built.status !== 0) {
+    throw new RunnerError(`docker build failed for ${root}.`);
+  }
+  return image;
+}
+
+/** Print the run's report, as `judgeval test run` does. Returns how many cases failed. */
+async function reportRun(
+  client: Judgeval,
+  suiteId: string,
+  name: string,
+  runId: string,
+): Promise<number> {
+  const { results } = await client.testRuns.results(runId);
+  const unscored = results.filter((result) => !result.scored_at).length;
+  if (unscored > 0) {
+    throw new RunnerError(
+      `${name}: ${unscored} of ${results.length} cases were not scored. ` +
+        `Harbor's job log under ${CONFIG_DIR}/harbor/jobs says why.`,
+    );
+  }
+  const failures = results.filter((result) => result.passed === false).length;
+  const caseNames = await caseNamesIfFailed(client, suiteId, failures);
+  const links = [link(client, suiteId, "run", runId)];
+  emit(
+    report(name, results, caseNames, links),
+    summary(name, results, caseNames, links),
+  );
+  return failures;
+}
+
+/**
+ * Run the named suites, or every suite in `judgment.json`, one container per
+ * case. Returns how many cases failed.
+ */
+export async function runSuites(
+  root: string,
+  suites: string[],
+  candidate: string | undefined,
+  concurrency: number,
+): Promise<number> {
+  const { project, wanted } = wantedSuites(root, suites);
+  const harbor = harborCommand();
+  const client = await Judgeval.create({ projectName: project });
+  const image = buildImage(root, project);
+  // Harbor reads each value from this process's environment. Only set values
+  // are passed on: an empty JUDGMENT_API_URL would replace the default one.
+  const envFile = join(root, ".env");
+  const fromFile = existsSync(envFile)
+    ? parseEnv(readFileSync(envFile, "utf8"))
+    : {};
+  for (const [name, value] of Object.entries(fromFile)) {
+    process.env[name] ??= value;
+  }
+  const variables = [
+    ...new Set([...JUDGMENT_VARIABLES, ...Object.keys(fromFile)]),
+  ]
+    .filter((name) => process.env[name])
+    .sort();
+  const work = join(root, CONFIG_DIR, "harbor");
+  mkdirSync(work, { recursive: true });
+  writeFileSync(join(work, ".gitignore"), "*\n");
+
+  let failures = 0;
+  for (const [suiteId, name] of await resolveSuites(client, wanted)) {
+    const cases = join(work, "cases");
+    const tasks = join(work, "tasks");
+    for (const folder of [cases, tasks]) {
+      rmSync(folder, { recursive: true, force: true });
+    }
+    const handedOver = await handOver(
+      client,
+      suiteId,
+      name,
+      cases,
+      runOptions(candidate),
+    );
+    console.log(handedOver.line);
+    if (handedOver.cases === 0) continue;
+    for (const file of readdirSync(cases).sort()) {
+      writeTask(tasks, join(cases, file), image, variables);
+    }
+    spawnSync(
+      harbor[0],
+      [
+        ...harbor.slice(1),
+        ...["run", "--yes", "--agent", "oracle", "--path", tasks],
+        ...["--jobs-dir", join(work, "jobs")],
+        ...["--n-concurrent", String(concurrency)],
+      ],
+      { stdio: "inherit" },
+    );
+    failures += await reportRun(client, suiteId, name, handedOver.runId);
+  }
+  return failures;
+}

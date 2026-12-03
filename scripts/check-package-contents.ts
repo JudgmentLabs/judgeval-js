@@ -7,6 +7,7 @@ const MAX_ARCHIVE_BYTES = 5 * 1024 * 1024;
 const MAX_UNPACKED_BYTES = 10 * 1024 * 1024;
 
 const BUNDLE_FILES = new Set([
+  "dist/cli.mjs",
   "dist/node/index.cjs",
   "dist/node/index.cjs.map",
   "dist/node/index.d.ts",

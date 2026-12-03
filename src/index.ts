@@ -131,7 +131,19 @@ export {
   type TestCaseInput,
   type TestResults,
   type TestRun,
+  TestRunTimeoutError,
+  currentEnvironment,
+  mockable,
+  playCase,
+  useEnvironment,
+  type CaseResult,
+  type FinishedRun,
+  type RunCase,
+  type RunOptions,
+  type RunStage,
+  type StartRunOptions,
 } from "./testing";
+export { runCli } from "./testing/cli";
 
 export { ExternalJudgeFactory } from "./external-judges";
 export type { ExternalJudge } from "./external-judges";

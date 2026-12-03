@@ -1,0 +1,251 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Judgeval } from "../Judgeval";
+import { runCli } from "./cli";
+import { pull, push, status } from "./environments";
+import { taskToml } from "./harbor";
+import type { CaseResult, EnvironmentDefinition } from "./index";
+import {
+  RunnerError,
+  failedCheckLines,
+  init,
+  loadConfig,
+  loadRun,
+  report,
+  summary,
+} from "./runner";
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "judgeval-test-"));
+});
+afterEach(() => rmSync(root, { recursive: true }));
+
+const failedCase = {
+  case_id: "c2",
+  passed: false,
+  checks: [
+    {
+      judge_id: "j1",
+      judge_name: "Replied",
+      op: "eq",
+      expected: "Replied",
+      judge_output: "Silent",
+      passed: false,
+      reason: "The agent said nothing",
+      error_message: null,
+    },
+    { judge_id: "j2", op: "eq", expected: 1, passed: true },
+  ],
+} as unknown as CaseResult;
+const results = [
+  { case_id: "c1", passed: true, checks: [] },
+  failedCase,
+  { case_id: "c3", passed: null, checks: [] },
+] as unknown as CaseResult[];
+const caseNames = new Map([["c2", "Greets back"]]);
+
+describe("a suite's result", () => {
+  test("summary lists counts, each failed check with its reason, and the links", () => {
+    expect(
+      summary("Baseline", results, caseNames, [["run", "https://app/r1"]]),
+    ).toBe(
+      [
+        "Baseline: 1 passed, 1 failed, 1 with no checks, 3 total",
+        "  FAILED Greets back",
+        "    Replied: expected eq Replied, got Silent",
+        "      The agent said nothing",
+        "  Run: https://app/r1",
+      ].join("\n"),
+    );
+  });
+
+  test("report is the same as Markdown, linking a URL and quoting a bare ID", () => {
+    expect(
+      report("Baseline", results, caseNames, [
+        ["run", "https://app/r1"],
+        ["retry of failed cases", "r2"],
+      ]),
+    ).toBe(
+      [
+        "### Baseline: 1/3 passed ([run](https://app/r1), retry of failed cases `r2`)",
+        "- **Greets back**",
+        "  - Replied: expected eq `Replied`, got `Silent`",
+        "    - The agent said nothing",
+      ].join("\n"),
+    );
+  });
+
+  test("failedCheckLines gives one case's failed checks as plain text", () => {
+    expect(failedCheckLines(failedCase)).toEqual([
+      "Replied: expected eq Replied, got Silent",
+      "  The agent said nothing",
+    ]);
+  });
+});
+
+describe(".judgment folder", () => {
+  test("init writes both files and refuses to replace them", () => {
+    init(root, "Demo", ["Baseline"]);
+
+    expect(loadConfig(root)).toEqual({ project: "Demo", suites: ["Baseline"] });
+    expect(existsSync(join(root, ".judgment/run.ts"))).toBe(true);
+    expect(() => init(root, "Demo", [])).toThrow(RunnerError);
+  });
+
+  test("loadConfig says what is wrong with judgment.json", () => {
+    expect(() => loadConfig(root)).toThrow(/Run `judgeval test init`/);
+    mkdirSync(join(root, ".judgment"));
+    writeFileSync(join(root, ".judgment/judgment.json"), '{"suites": "x"}');
+    expect(() => loadConfig(root)).toThrow(/needs "project"/);
+  });
+
+  test("loadRun returns the exported run function, or says it is missing", async () => {
+    mkdirSync(join(root, ".judgment"));
+    await expect(loadRun(root)).rejects.toThrow(/No .judgment\/run.ts/);
+    writeFileSync(
+      join(root, ".judgment/run.mjs"),
+      "export const run = (testCase) => testCase.input;",
+    );
+    const run = await loadRun(root);
+    expect(run({ case_id: "c1", input: "hi", headers: {} }, null)).toBe("hi");
+  });
+
+  test("the command exits 2 with the reason when the folder is not set up", async () => {
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      expect(await runCli(["test", "run"])).toBe(2);
+      expect(await runCli(["test", "nonsense"])).toBe(2);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+});
+
+describe("environment files", () => {
+  /** A client whose test environments are held in memory, by name then version. */
+  function fakeClient(published: Record<string, EnvironmentDefinition[]>) {
+    const version = (name: string, number: number) => ({
+      name,
+      version: number,
+      description: null,
+      definition: published[name][number - 1],
+    });
+    return {
+      testEnvironments: {
+        list: () =>
+          Promise.resolve({
+            test_environments: Object.keys(published).map((name) =>
+              version(name, published[name].length),
+            ),
+          }),
+        get: (name: string, number: number) =>
+          Promise.resolve(version(name, number)),
+        create: (env: { name: string; definition: EnvironmentDefinition }) => {
+          published[env.name] = [env.definition];
+          return Promise.resolve(version(env.name, 1));
+        },
+        addVersion: (
+          name: string,
+          next: { definition: EnvironmentDefinition },
+        ) => {
+          published[name].push(next.definition);
+          return Promise.resolve(version(name, published[name].length));
+        },
+      },
+    } as unknown as Judgeval;
+  }
+
+  function writeEnvironment(name: string, data: unknown) {
+    mkdirSync(join(root, ".judgment/environments"), { recursive: true });
+    writeFileSync(
+      join(root, `.judgment/environments/${name}.json`),
+      JSON.stringify(data),
+    );
+  }
+
+  test("push creates, adds a version, or leaves a file's environment unchanged", async () => {
+    const published = {
+      same: [{ seed: { a: 1, b: 2 } }],
+      changed: [{ seed: { a: 1 } }],
+    };
+    writeEnvironment("same", { seed: { b: 2, a: 1 } });
+    writeEnvironment("changed", { seed: { a: true } });
+    writeEnvironment("new", { description: "New.", tools: {} });
+    const lines: string[] = [];
+
+    await push(fakeClient(published), root, [], (line) => lines.push(line));
+
+    expect(lines).toEqual([
+      "changed@2 added; cases that name changed@1 stay on it until you change them",
+      "new@1 created",
+      "same@1 unchanged",
+    ]);
+    expect(published).toEqual({
+      same: [{ seed: { a: 1, b: 2 } }],
+      changed: [{ seed: { a: 1 } }, { seed: { a: true } }],
+      new: [{ tools: {} }],
+    } as never);
+  });
+
+  test("push sends nothing when a file cannot be published", async () => {
+    const published = {};
+    writeEnvironment("good", { seed: {} });
+    writeEnvironment("bad", { seeds: {} });
+
+    await expect(
+      push(fakeClient(published), root, [], () => {}),
+    ).rejects.toThrow(/keys a test environment does not take: seeds/);
+    expect(published).toEqual({});
+  });
+
+  test("status compares files with every published version", async () => {
+    const client = fakeClient({
+      behind: [{ seed: { v: 1 } }, { seed: { v: 2 } }],
+      remote: [{ seed: {} }],
+    });
+    writeEnvironment("behind", { seed: { v: 1 } });
+    writeEnvironment("local", { seed: {} });
+
+    expect(await status(client, root)).toEqual([
+      "behind: same as @1; Judgment has @2",
+      "local: only local; push creates @1",
+      "remote: only in Judgment (@1); pull writes it",
+    ]);
+  });
+
+  test("pull writes the latest version and keeps a file that exists", async () => {
+    const client = fakeClient({
+      kept: [{ seed: { v: 2 } }],
+      fresh: [{ tools: {} }],
+    });
+    writeEnvironment("kept", { seed: { v: 1 } });
+
+    expect(await pull(client, root, [])).toEqual([
+      "kept@1 skipped: .judgment/environments/kept.json exists (run `judgeval test env status` to compare)",
+      "fresh@1 written to .judgment/environments/fresh.json",
+    ]);
+    const read = (name: string) =>
+      JSON.parse(
+        readFileSync(join(root, `.judgment/environments/${name}.json`), "utf8"),
+      );
+    expect(read("kept")).toEqual({ seed: { v: 1 } });
+    expect(read("fresh")).toEqual({ tools: {} });
+  });
+});
+
+test("a Harbor task passes credentials on by name, never by value", () => {
+  expect(taskToml("c1", "judgment-test-demo", ["JUDGMENT_API_KEY"])).toContain(
+    'JUDGMENT_API_KEY = "${JUDGMENT_API_KEY:-}"',
+  );
+});
