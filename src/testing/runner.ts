@@ -433,6 +433,7 @@ export async function caseNamesIfFailed(
  * in this process, or with Harbor. `label` names the run in what is printed.
  */
 export type PlayRun = (
+  suiteId: string,
   label: string,
   options: StartRunOptions,
 ) => Promise<{ run_id: string; results: CaseResult[] }>;
@@ -446,7 +447,7 @@ export async function runSuite(
   retryFailures: boolean,
   options: StartRunOptions,
 ): Promise<{ markdown: string; text: string; failures: number }> {
-  const finished = await playRun(name, options);
+  const finished = await playRun(suiteId, name, options);
   let results = finished.results;
   const links = [link(client, suiteId, "run", finished.run_id)];
   const failedIds = results
@@ -456,7 +457,7 @@ export async function runSuite(
     // The agent and the judges are both models, so one retry of the failed
     // cases separates a flaky case from a real failure. Only cases that
     // failed: the server's last_failures also matches cases with no checks.
-    const retry = await playRun(`${name}, retry of failed cases`, {
+    const retry = await playRun(suiteId, `${name}, retry of failed cases`, {
       ...options,
       case_filter: { kind: "case_ids", case_ids: failedIds },
     });
@@ -544,8 +545,8 @@ export async function runSuites(
       client,
       suiteId,
       name,
-      (label, options) =>
-        runWithProgress(client, suiteId, label, runCase, {
+      (id, label, options) =>
+        runWithProgress(client, id, label, runCase, {
           ...options,
           maxConcurrency: concurrency,
         }),

@@ -281,7 +281,8 @@ test("a retry reruns only the failed cases, and a case that then passes counts a
     client,
     "s1",
     "Baseline",
-    (_label, options) => client.testRuns.run("s1", () => {}, options),
+    (suiteId, _label, options) =>
+      client.testRuns.run(suiteId, () => {}, options),
     true,
     {},
   );

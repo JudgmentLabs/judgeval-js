@@ -199,6 +199,9 @@ const printLines = (lines: string[]) =>
 async function runCommand(invocation: Invocation): Promise<number> {
   const { root, suites, values } = invocation;
   const retry = values["retry-failures"] ?? false;
+  if (!values.harbor && (values.env || values["docker-context"])) {
+    throw new UsageError("--env and --docker-context need --harbor.");
+  }
   const concurrency = positiveNumber(
     "concurrency",
     values.concurrency ?? "4",
@@ -210,7 +213,9 @@ async function runCommand(invocation: Invocation): Promise<number> {
         retryFailures: retry,
         concurrency,
         variables: values.env ?? [],
-        context: values["docker-context"] && resolve(values["docker-context"]),
+        context: values["docker-context"]
+          ? resolve(values["docker-context"])
+          : undefined,
       })
     : await runner.runSuites(
         root,
