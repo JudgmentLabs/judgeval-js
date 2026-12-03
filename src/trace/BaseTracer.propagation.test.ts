@@ -120,6 +120,54 @@ describe("BaseTracer.setPropagatingAttribute", () => {
   });
 });
 
+describe("BaseTracer.setAttributes test-case keys", () => {
+  test("propagate to every later span of the trace", () => {
+    const { exporter, cleanup } = setupProxy();
+    try {
+      BaseTracer.span("root", () => {
+        BaseTracer.setAttributes({
+          [AttributeKeys.JUDGMENT_TEST_RUN_ID]: "run-1",
+          [AttributeKeys.JUDGMENT_TEST_CASE_ID]: "case-1",
+        });
+        BaseTracer.span("child", () => {
+          BaseTracer.span("grandchild", () => {});
+        });
+      });
+      BaseTracer.span("next-trace", () => {});
+      const spans = exporter.getFinishedSpans();
+      for (const name of ["root", "child", "grandchild"]) {
+        const span = spans.find((s) => s.name === name);
+        expect(span?.attributes[AttributeKeys.JUDGMENT_TEST_RUN_ID]).toBe(
+          "run-1",
+        );
+        expect(span?.attributes[AttributeKeys.JUDGMENT_TEST_CASE_ID]).toBe(
+          "case-1",
+        );
+      }
+      const next = spans.find((s) => s.name === "next-trace");
+      expect(
+        next?.attributes[AttributeKeys.JUDGMENT_TEST_RUN_ID],
+      ).toBeUndefined();
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("other keys stay on the current span", () => {
+    const { exporter, cleanup } = setupProxy();
+    try {
+      BaseTracer.span("root", () => {
+        BaseTracer.setAttribute("user_tier", "premium");
+        BaseTracer.span("child", () => {});
+      });
+      const child = exporter.getFinishedSpans().find((s) => s.name === "child");
+      expect(child?.attributes["user_tier"]).toBeUndefined();
+    } finally {
+      cleanup();
+    }
+  });
+});
+
 describe("BaseTracer.observe fork deprecation", () => {
   test("warns once when fork is used and not for plain observe", () => {
     const warning = spyOn(Logger, "warning").mockImplementation(() => {});

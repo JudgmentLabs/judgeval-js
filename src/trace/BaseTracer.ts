@@ -840,6 +840,10 @@ export abstract class BaseTracer {
   /**
    * Set a single attribute on a span.
    *
+   * Without `span`, `judgment.test.run_id` and `judgment.test.case_id` also
+   * go on every span started after this call in the current context, as with
+   * {@link testCase}, so the whole trace belongs to the test run.
+   *
    * @param key - The attribute key.
    * @param value - The attribute value (will be serialized).
    * @param span - Target span. Defaults to the current active span.
@@ -848,9 +852,17 @@ export abstract class BaseTracer {
   static setAttribute(key: string, value: unknown, span: Span): void;
   static setAttribute(key: string, value: unknown, span?: Span): void {
     dontThrow("BaseTracer.setAttribute", () => {
+      if (!key || value == null) return;
+      if (
+        !span &&
+        (key === AttributeKeys.JUDGMENT_TEST_RUN_ID ||
+          key === AttributeKeys.JUDGMENT_TEST_CASE_ID)
+      ) {
+        BaseTracer._setPropagatingBaggageKey(key, String(value));
+        return;
+      }
       const target = BaseTracer._resolveSpan(span);
       if (!target?.isRecording()) return;
-      if (!key || value == null) return;
       target.setAttribute(
         key,
         serializeAttribute(value, BaseTracer._getSerializer()),
