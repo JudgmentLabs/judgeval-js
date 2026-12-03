@@ -1,6 +1,6 @@
 /** The `judgeval` command: `judgeval test ...`, as the Python SDK has it. */
 
-import { relative } from "node:path";
+import { relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 // Not a named import: `parseArgs` is missing before Node 18.3, and a missing
 // named export would stop the whole SDK from loading there.
@@ -30,6 +30,8 @@ Run test suites against the agent in this folder.
               --retry-failures     Run failed cases once more and count a case that then passes as passed
               --concurrency N      How many cases to run at a time (default 4)
               --harbor             Play each case in its own container with Harbor, from the Dockerfile here
+              --env NAME           With --harbor: a variable to pass to the containers, besides Judgment's and .env's; repeat for each
+              --docker-context DIR With --harbor: the folder Docker builds from, when the Dockerfile needs files above this one
   start     Start test runs and write each case to a file, to be played elsewhere
               -o, --out DIR        A new or empty folder to write one <case ID>.json per case into
               -s, --suite NAME, --candidate TEXT
@@ -54,6 +56,8 @@ const OPTIONS = {
   "retry-failures": { type: "boolean" },
   concurrency: { type: "string" },
   harbor: { type: "boolean" },
+  env: { type: "string", multiple: true },
+  "docker-context": { type: "string" },
   out: { type: "string", short: "o" },
   timeout: { type: "string" },
   force: { type: "boolean" },
@@ -195,16 +199,19 @@ const printLines = (lines: string[]) =>
 async function runCommand(invocation: Invocation): Promise<number> {
   const { root, suites, values } = invocation;
   const retry = values["retry-failures"] ?? false;
-  if (values.harbor && retry) {
-    throw new UsageError("--retry-failures does not work with --harbor yet.");
-  }
   const concurrency = positiveNumber(
     "concurrency",
     values.concurrency ?? "4",
     true,
   );
   const failures = values.harbor
-    ? await harbor.runSuites(root, suites, values.candidate, concurrency)
+    ? await harbor.runSuites(root, suites, {
+        candidate: values.candidate,
+        retryFailures: retry,
+        concurrency,
+        variables: values.env ?? [],
+        context: values["docker-context"] && resolve(values["docker-context"]),
+      })
     : await runner.runSuites(
         root,
         suites,
