@@ -842,7 +842,8 @@ export abstract class BaseTracer {
    *
    * Without `span`, `judgment.test.run_id` and `judgment.test.case_id` also
    * go on every span started after this call in the current context, as with
-   * {@link testCase}, so the whole trace belongs to the test run.
+   * {@link testCase}, so the whole trace belongs to the test run. A call made
+   * after an `await` inside a helper does not reach the helper's caller.
    *
    * @param key - The attribute key.
    * @param value - The attribute value (will be serialized).
@@ -858,7 +859,10 @@ export abstract class BaseTracer {
         (key === AttributeKeys.JUDGMENT_TEST_RUN_ID ||
           key === AttributeKeys.JUDGMENT_TEST_CASE_ID)
       ) {
-        BaseTracer._setPropagatingBaggageKey(key, String(value));
+        BaseTracer._setPropagatingBaggageKey(
+          key,
+          String(serializeAttribute(value, BaseTracer._getSerializer())),
+        );
         return;
       }
       const target = BaseTracer._resolveSpan(span);

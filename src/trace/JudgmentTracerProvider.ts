@@ -18,7 +18,7 @@ import { Logger } from "../utils/logger";
 import type { BaseTracer } from "./BaseTracer";
 import {
   installOtelContextBridge,
-  runWithOtelBridgeGate,
+  runWithJudgmentContextBridge,
 } from "./instrumentation/OtelContextBridge";
 import { noOpTracer } from "./NoOpTracer";
 import { setTraceRuntime } from "./runtime";
@@ -270,7 +270,7 @@ export class JudgmentTracerProvider implements TracerProvider {
     const prevCtx = this.getCurrentContext();
     const ctx = trace.setSpan(prevCtx, span);
     return _contextStorage.run(ctx, () =>
-      runWithOtelBridgeGate(ctx, () => {
+      runWithJudgmentContextBridge(() => {
         try {
           const result = fn();
           if (result instanceof Promise) {
@@ -321,7 +321,7 @@ export class JudgmentTracerProvider implements TracerProvider {
    * duration of the callback. Sync or async.
    */
   withContext<T>(ctx: Context, fn: () => T): T {
-    return _contextStorage.run(ctx, () => runWithOtelBridgeGate(ctx, fn));
+    return _contextStorage.run(ctx, () => runWithJudgmentContextBridge(fn));
   }
 
   /**

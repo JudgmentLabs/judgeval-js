@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { context } from "@opentelemetry/api";
 import {
   BasicTracerProvider,
   InMemorySpanExporter,
@@ -11,11 +12,12 @@ import { NoOpSpanExporter } from "./exporters/NoOpSpanExporter";
 import { NoOpSpanProcessor } from "./processors/NoOpSpanProcessor";
 import { Logger } from "../utils/logger";
 import { AttributeKeys } from "../JudgmentAttributeKeys";
+import type { Serializer } from "../utils/serializer";
 import type { JudgmentSpanExporter } from "./exporters/JudgmentSpanExporter";
 import type { JudgmentSpanProcessor } from "./processors/JudgmentSpanProcessor";
 
 class FakeTracer extends BaseTracer {
-  constructor(provider: BasicTracerProvider) {
+  constructor(provider: BasicTracerProvider, serializer: Serializer) {
     super(
       "test-project",
       "test-project-id",
@@ -23,7 +25,7 @@ class FakeTracer extends BaseTracer {
       "test-org",
       "https://example.com",
       null,
-      (v) => String(v),
+      serializer,
       provider,
       null,
       false,
@@ -39,7 +41,7 @@ class FakeTracer extends BaseTracer {
   }
 }
 
-function setupProxy(): {
+function setupProxy(serializer: Serializer = (v) => String(v)): {
   proxy: JudgmentTracerProvider;
   exporter: InMemorySpanExporter;
   cleanup: () => void;
@@ -53,7 +55,7 @@ function setupProxy(): {
       new SimpleSpanProcessor(exporter),
     ],
   });
-  const tracer = new FakeTracer(sdkProvider);
+  const tracer = new FakeTracer(sdkProvider, serializer);
   const proxy = JudgmentTracerProvider.getInstance();
   proxy.register(tracer);
   proxy.setActive(tracer);
@@ -148,6 +150,55 @@ describe("BaseTracer.setAttributes test-case keys", () => {
       expect(
         next?.attributes[AttributeKeys.JUDGMENT_TEST_RUN_ID],
       ).toBeUndefined();
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("reach OpenTelemetry spans started from the active context", () => {
+    const { exporter, cleanup } = setupProxy();
+    try {
+      BaseTracer.span("root", () => {
+        BaseTracer.setAttributes({
+          [AttributeKeys.JUDGMENT_TEST_RUN_ID]: "run-1",
+          [AttributeKeys.JUDGMENT_TEST_CASE_ID]: "case-1",
+        });
+        BaseTracer.getOTELTracer()
+          .startSpan("instrumented", {}, context.active())
+          .end();
+      });
+      const span = exporter
+        .getFinishedSpans()
+        .find((s) => s.name === "instrumented");
+      expect(span?.attributes[AttributeKeys.JUDGMENT_TEST_RUN_ID]).toBe(
+        "run-1",
+      );
+      expect(span?.attributes[AttributeKeys.JUDGMENT_TEST_CASE_ID]).toBe(
+        "case-1",
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("use the configured serializer", () => {
+    const { exporter, cleanup } = setupProxy((v) =>
+      typeof v === "object" && v !== null && "id" in v
+        ? String(v.id)
+        : String(v),
+    );
+    try {
+      BaseTracer.span("root", () => {
+        BaseTracer.setAttribute(AttributeKeys.JUDGMENT_TEST_CASE_ID, {
+          id: "case-1",
+        });
+        BaseTracer.span("child", () => {});
+      });
+      for (const span of exporter.getFinishedSpans()) {
+        expect(span.attributes[AttributeKeys.JUDGMENT_TEST_CASE_ID]).toBe(
+          "case-1",
+        );
+      }
     } finally {
       cleanup();
     }

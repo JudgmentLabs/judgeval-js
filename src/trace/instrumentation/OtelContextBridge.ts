@@ -11,7 +11,7 @@ let installed = false;
 let getJudgmentContext: (() => Context) | null = null;
 
 const gateStorage = new AsyncLocalStorage<boolean>();
-const bridgeContextStorage = new AsyncLocalStorage<Context>();
+const bridgeContextStorage = new AsyncLocalStorage<Context | undefined>();
 
 const originalActive = otelContext.active.bind(otelContext);
 const originalWith = otelContext.with.bind(otelContext);
@@ -68,4 +68,12 @@ export function installOtelContextBridge(
 
 export function runWithOtelBridgeGate<T>(ctx: Context, fn: () => T): T {
   return gateStorage.run(true, () => bridgeContextStorage.run(ctx, fn));
+}
+
+/**
+ * Run `fn` with the bridge reading Judgment's current context, so OpenTelemetry
+ * sees baggage that Judgment attaches in place during `fn`.
+ */
+export function runWithJudgmentContextBridge<T>(fn: () => T): T {
+  return gateStorage.run(true, () => bridgeContextStorage.run(undefined, fn));
 }
