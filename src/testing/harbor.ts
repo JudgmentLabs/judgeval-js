@@ -8,8 +8,9 @@
  * the case with `judgeval test play`; the verifier waits for the case's score
  * with `judgeval test result` and writes it as Harbor's reward.
  *
- * Harbor and Docker are only needed on the machine that runs this, and the
- * image only needs judgeval installed. Credentials reach the containers as
+ * Harbor and Docker are only needed on the machine that runs this. The image
+ * needs judgeval installed, with Node and Bash to run it: Harbor's scripts
+ * are Bash scripts, so an Alpine image has to add Bash. Credentials reach the containers as
  * environment variables, named in each `task.toml` but never written to it.
  */
 
@@ -144,7 +145,7 @@ function buildImage(root: string, project: string): string {
   if (!existsSync(join(root, "Dockerfile"))) {
     throw new RunnerError(
       `--harbor needs a Dockerfile in ${root} whose WORKDIR is the agent's root ` +
-        "and that installs judgeval.",
+        "and that installs judgeval, Node and Bash.",
     );
   }
   if (!onPath("docker")) {
@@ -153,14 +154,22 @@ function buildImage(root: string, project: string): string {
   // Each run leaves its cases, tasks and Harbor's logs in the work folder,
   // inside the build context. Unless Docker is told to skip it, the next
   // build sends it all and `COPY . .` puts it in the image.
+  // The same goes for a .env: its credentials reach the containers as
+  // environment variables and do not belong in the image.
   const ignoreFile = join(root, ".dockerignore");
-  const ignored =
-    existsSync(ignoreFile) &&
-    readFileSync(ignoreFile, "utf8").includes(`${CONFIG_DIR}/harbor`);
-  if (!ignored) {
-    console.error(
-      `Add ${CONFIG_DIR}/harbor to .dockerignore, so earlier runs' logs stay out of the image.`,
-    );
+  const ignored = existsSync(ignoreFile)
+    ? readFileSync(ignoreFile, "utf8")
+    : "";
+  const notes = [
+    [`${CONFIG_DIR}/harbor`, "earlier runs' logs stay"],
+    [".env", "its credentials stay"],
+  ];
+  for (const [path, staysOut] of notes) {
+    if (existsSync(join(root, path)) && !ignored.includes(path)) {
+      console.error(
+        `Add ${path} to .dockerignore, so ${staysOut} out of the image.`,
+      );
+    }
   }
   const slug = project
     .toLowerCase()
@@ -172,6 +181,19 @@ function buildImage(root: string, project: string): string {
   });
   if (built.status !== 0) {
     throw new RunnerError(`docker build failed for ${root}.`);
+  }
+  // Harbor's scripts are Bash scripts that run judgeval with Node. Without
+  // either, every case would only be reported as not scored.
+  const runs = spawnSync(
+    "docker",
+    ["run", "--rm", "--entrypoint", "bash", image, "-c", "command -v node"],
+    { stdio: "ignore" },
+  );
+  if (runs.status !== 0) {
+    throw new RunnerError(
+      `--harbor needs Bash and Node in the image built from ${root}/Dockerfile. ` +
+        "An Alpine image has no Bash; add it with `apk add bash`.",
+    );
   }
   return image;
 }
@@ -218,6 +240,11 @@ export async function runSuites(
   // Harbor reads each value from this process's environment. Only set values
   // are passed on: an empty JUDGMENT_API_URL would replace the default one.
   const envFile = join(root, ".env");
+  if (existsSync(envFile) && !("parseEnv" in util)) {
+    throw new RunnerError(
+      "--harbor reads .env with Node 20.12 or later. Upgrade Node, or export its variables and move the file away.",
+    );
+  }
   const fromFile = existsSync(envFile)
     ? util.parseEnv(readFileSync(envFile, "utf8"))
     : {};

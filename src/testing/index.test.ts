@@ -1,4 +1,19 @@
-import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test";
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base";
+import { JudgmentTracerProvider } from "../trace/JudgmentTracerProvider";
+import { Tracer } from "../trace/Tracer";
 import type { JudgmentApiClient } from "../internal/api/client";
 import { Logger } from "../utils/logger";
 import {
@@ -173,6 +188,50 @@ describe("TestRunsFactory.run", () => {
     ],
     environments: { "env@1": { description: null, definition: environment } },
   };
+
+  // run refuses to start without a tracer, so every test here has one. It has
+  // no project, so it exports nothing but the spans the tests read.
+  const provider = JudgmentTracerProvider.getInstance();
+  const exporter = new InMemorySpanExporter();
+  let tracer: Tracer;
+  beforeAll(async () => {
+    tracer = await Tracer.init({
+      spanProcessors: [new SimpleSpanProcessor(exporter)],
+    });
+  });
+  afterAll(async () => {
+    provider.deregister(tracer);
+    provider.restoreActive(null);
+    await tracer._tracerProvider.shutdown();
+  });
+
+  test("refuses to start a run before a tracer is active", async () => {
+    const calls = stubFetch({});
+    provider.restoreActive(null);
+    try {
+      await expect(
+        new TestRunsFactory(client, "p1", "proj").run("t1", () => {}),
+      ).rejects.toThrow("Call Tracer.init before testRuns.run");
+      expect(calls).toEqual([]);
+    } finally {
+      tracer.setActive();
+    }
+  });
+
+  test("an observed mockable tool is traced with every argument", () => {
+    const createTicket = Tracer.observe(
+      mockable(function create_ticket(details: object, priority: string) {
+        return [details, priority];
+      }),
+    );
+    createTicket({ summary: "Refund" }, "high");
+    const span = exporter.getFinishedSpans().slice(-1)[0];
+    expect(span?.name).toBe("create_ticket");
+    expect(JSON.parse(String(span?.attributes["judgment.input"]))).toEqual({
+      details: { summary: "Refund" },
+      priority: "high",
+    });
+  });
 
   test("plays each case in its environment and returns the scored results", async () => {
     const results = [{ case_id: "c1", passed: true, checks: [] }];

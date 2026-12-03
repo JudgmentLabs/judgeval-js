@@ -8,7 +8,9 @@ const FN_ARG = /^\s*(_?)(\S+?)\1\s*$/;
 const STRIP_COMMENTS = /((\/\/.*$)|(\/\*[\s\S]*?\*\/))/gm;
 
 function stringifyFn(fn: Function): string {
-  return Function.prototype.toString.call(fn);
+  // The function's own toString, so a wrapper such as `mockable` can answer
+  // with the source of the function it wraps.
+  return fn.toString();
 }
 
 function extractArgs(fn: Function): RegExpMatchArray | null {

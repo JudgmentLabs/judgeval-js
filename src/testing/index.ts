@@ -314,8 +314,10 @@ export function mockable<A extends unknown[], R>(
     if (result === NO_MATCH) return tool.apply(this, args);
     return isAsync ? Promise.resolve(result) : result;
   };
-  // The name Tracer.observe gives the tool's span.
+  // The name Tracer.observe gives the tool's span, and the source it reads
+  // the argument names from: the wrapper's own would be one `args`.
   Object.defineProperty(wrapper, "name", { value: tool.name });
+  wrapper.toString = () => tool.toString();
   return wrapper as (...args: A) => R;
 }
 
@@ -665,6 +667,14 @@ export class TestRunsFactory extends ProjectTestSuitesClient {
       onProgress = () => {},
       ...startOptions
     } = options;
+    // Cases are tagged through the tracer's context, which does not exist
+    // before the tracer does: their traces would never be scored.
+    if (!hasActiveTracer()) {
+      throw new Error(
+        "Call Tracer.init before testRuns.run, not inside runCase: a case " +
+          "whose tracer starts later is never scored.",
+      );
+    }
     const limit = pLimit(maxConcurrency);
     const run = await this.start(testSuiteId, startOptions);
     const runId = run.run_id;
