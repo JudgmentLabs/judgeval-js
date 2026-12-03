@@ -170,16 +170,18 @@ function buildImage(root: string, project: string, context: string): string {
     ? readFileSync(ignoreFile, "utf8")
     : "";
   const notes = [
-    [`${CONFIG_DIR}/harbor`, "earlier runs' logs stay"],
-    [".env", "its credentials stay"],
+    [root, `${CONFIG_DIR}/harbor`, "earlier runs' logs stay"],
+    [root, ".env", "its credentials stay"],
+    // `COPY . .` takes the context's own .env as well as the agent's.
+    ...(context === root ? [] : [[context, ".env", "its credentials stay"]]),
   ];
-  for (const [name, staysOut] of notes) {
-    const path = relative(context, join(root, name));
+  for (const [folder, name, staysOut] of notes) {
+    const path = relative(context, join(folder, name));
     // A monorepo's .dockerignore usually names it as a pattern for any folder.
     const covered = [path, `**/${name}`].some((pattern) =>
       ignored.includes(pattern),
     );
-    if (existsSync(join(root, name)) && !covered) {
+    if (existsSync(join(folder, name)) && !covered) {
       console.error(
         `Add ${path} to ${ignoreFile}, so ${staysOut} out of the image.`,
       );
