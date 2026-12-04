@@ -64,6 +64,7 @@ describe("TestRunsFactory", () => {
 
     requests = 0;
     await expect(runs.score("r1")).rejects.toThrow("fetch failed");
+    expect(requests).toBe(1);
   });
 
   test("start posts the options to the test's runs", async () => {

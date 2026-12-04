@@ -4,6 +4,7 @@ import type { JudgmentApiClient } from "../internal/api/client";
 import { JudgevalAPIError } from "../sql/client";
 import { getTraceRuntime } from "../trace/runtime";
 import { Tracer } from "../trace/Tracer";
+import { Logger } from "../utils/logger";
 import { pLimit } from "../utils/p-limit";
 import { retry } from "../utils/retry";
 import { sleep } from "../utils/sleep";
@@ -438,7 +439,15 @@ class ProjectTestSuitesClient {
     // fetch rejects only when the request itself fails, such as on a
     // connection the server closed while a long agent run kept this process
     // busy. A read is safe to send again.
-    const response = await (method === "GET" ? retry(send) : send());
+    // The reason is in the error's cause: its message is only "fetch failed".
+    const onRetry = (attempt: number, error: unknown) =>
+      Logger.warning(
+        `GET ${url.pathname} failed (attempt ${attempt}), sending it again: ` +
+          String((error as { cause?: unknown }).cause ?? error),
+      );
+    const response = await (method === "GET"
+      ? retry(send, { onRetry })
+      : send());
     if (!response.ok) {
       throw new JudgevalAPIError(
         response.status,
