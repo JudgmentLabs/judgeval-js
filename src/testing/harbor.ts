@@ -149,7 +149,10 @@ export function writeTask(
 function run(command: string, args: string[]): Promise<number | null> {
   return new Promise((resolve) => {
     const child = spawn(command, args, { stdio: "inherit" });
-    child.on("error", () => resolve(null));
+    child.on("error", (error) => {
+      console.error(error.message);
+      resolve(null);
+    });
     child.on("close", resolve);
   });
 }
@@ -211,8 +214,13 @@ async function buildImage(
     .replace(/^-|-$/g, "");
   const image = `judgment-test-${slug}`;
   const built = await run("docker", [
-    ...["build", "-q", "-t", image],
-    ...["-f", join(root, "Dockerfile"), context],
+    "build",
+    "-q",
+    "-t",
+    image,
+    "-f",
+    join(root, "Dockerfile"),
+    context,
   ]);
   if (built !== 0) {
     throw new RunnerError(`docker build failed for ${root}.`);
