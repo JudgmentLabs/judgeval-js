@@ -14,7 +14,7 @@
  * environment variables, named in each `task.toml` but never written to it.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -141,11 +141,29 @@ export function writeTask(
 }
 
 /**
+ * Run a long command to its end with its output shown here, without blocking
+ * this process. A blocked process cannot drop its idle API connection, and the
+ * API's load balancer closes one after 60 s, so the next request would fail.
+ * @returns The exit code, or null if the command did not start or was killed.
+ */
+function run(command: string, args: string[]): Promise<number | null> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { stdio: "inherit" });
+    child.on("error", () => resolve(null));
+    child.on("close", resolve);
+  });
+}
+
+/**
  * Build the agent's image from the `Dockerfile` at its root. Docker builds
  * from `context`: the root, or a folder above it when the image needs files
  * from the rest of a monorepo. Returns the image's name.
  */
-function buildImage(root: string, project: string, context: string): string {
+async function buildImage(
+  root: string,
+  project: string,
+  context: string,
+): Promise<string> {
   if (!existsSync(join(root, "Dockerfile"))) {
     throw new RunnerError(
       `--harbor needs a Dockerfile in ${root} whose WORKDIR is the agent's root ` +
@@ -192,12 +210,11 @@ function buildImage(root: string, project: string, context: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
   const image = `judgment-test-${slug}`;
-  const built = spawnSync(
-    "docker",
-    ["build", "-q", "-t", image, "-f", join(root, "Dockerfile"), context],
-    { stdio: "inherit" },
-  );
-  if (built.status !== 0) {
+  const built = await run("docker", [
+    ...["build", "-q", "-t", image],
+    ...["-f", join(root, "Dockerfile"), context],
+  ]);
+  if (built !== 0) {
     throw new RunnerError(`docker build failed for ${root}.`);
   }
   // Harbor's scripts are Bash scripts that run judgeval with Node. Without
@@ -255,16 +272,12 @@ async function playWithHarbor(
     for (const file of readdirSync(cases).sort()) {
       writeTask(tasks, join(cases, file), setup.image, setup.variables);
     }
-    spawnSync(
-      harbor[0],
-      [
-        ...harbor.slice(1),
-        ...["run", "--yes", "--agent", "oracle", "--path", tasks],
-        ...["--jobs-dir", join(work, "jobs")],
-        ...["--n-concurrent", String(setup.concurrency)],
-      ],
-      { stdio: "inherit" },
-    );
+    await run(harbor[0], [
+      ...harbor.slice(1),
+      ...["run", "--yes", "--agent", "oracle", "--path", tasks],
+      ...["--jobs-dir", join(work, "jobs")],
+      ...["--n-concurrent", String(setup.concurrency)],
+    ]);
   }
   const { results } = await client.testRuns.results(handedOver.runId);
   const unscored = results.filter((result) => !result.scored_at).length;
@@ -326,7 +339,7 @@ export async function runSuites(
   ]
     .filter((name) => process.env[name])
     .sort();
-  const image = buildImage(root, project, options.context ?? root);
+  const image = await buildImage(root, project, options.context ?? root);
   const work = join(root, CONFIG_DIR, "harbor");
   mkdirSync(work, { recursive: true });
   writeFileSync(join(work, ".gitignore"), "*\n");
