@@ -24,29 +24,28 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 // Not a named import: `parseEnv` is missing before Node 20.12, and a missing
 // named export would stop the whole SDK from loading there.
 import * as util from "node:util";
 import { Judgeval } from "../Judgeval";
+import type { StartRunOptions } from "./index";
 import {
   CONFIG_DIR,
   RunnerError,
-  caseNamesIfFailed,
   emit,
   handOver,
-  link,
-  report,
   resolveSuites,
   runOptions,
-  summary,
+  runSuite,
   wantedSuites,
   type HandedOverCase,
+  type PlayRun,
 } from "./runner";
 
 /**
  * The variables every container needs to reach Judgment. Those in the agent's
- * `.env` are passed on too.
+ * `.env`, and those named with `--env`, are passed on too.
  */
 const JUDGMENT_VARIABLES = [
   "JUDGMENT_API_KEY",
@@ -141,8 +140,12 @@ export function writeTask(
   );
 }
 
-/** Build the agent's image from the `Dockerfile` at its root. Returns its name. */
-function buildImage(root: string, project: string): string {
+/**
+ * Build the agent's image from the `Dockerfile` at its root. Docker builds
+ * from `context`: the root, or a folder above it when the image needs files
+ * from the rest of a monorepo. Returns the image's name.
+ */
+function buildImage(root: string, project: string, context: string): string {
   if (!existsSync(join(root, "Dockerfile"))) {
     throw new RunnerError(
       `--harbor needs a Dockerfile in ${root} whose WORKDIR is the agent's root ` +
@@ -152,23 +155,35 @@ function buildImage(root: string, project: string): string {
   if (!onPath("docker")) {
     throw new RunnerError("--harbor needs Docker to build the agent's image.");
   }
+  if (relative(context, root).startsWith("..")) {
+    throw new RunnerError(
+      `--docker-context must be a folder that contains ${root}.`,
+    );
+  }
   // Each run leaves its cases, tasks and Harbor's logs in the work folder,
   // inside the build context. Unless Docker is told to skip it, the next
   // build sends it all and `COPY . .` puts it in the image.
   // The same goes for a .env: its credentials reach the containers as
   // environment variables and do not belong in the image.
-  const ignoreFile = join(root, ".dockerignore");
+  const ignoreFile = join(context, ".dockerignore");
   const ignored = existsSync(ignoreFile)
     ? readFileSync(ignoreFile, "utf8")
     : "";
   const notes = [
-    [`${CONFIG_DIR}/harbor`, "earlier runs' logs stay"],
-    [".env", "its credentials stay"],
+    [root, `${CONFIG_DIR}/harbor`, "earlier runs' logs stay"],
+    [root, ".env", "its credentials stay"],
+    // `COPY . .` takes the context's own .env as well as the agent's.
+    ...(context === root ? [] : [[context, ".env", "its credentials stay"]]),
   ];
-  for (const [path, staysOut] of notes) {
-    if (existsSync(join(root, path)) && !ignored.includes(path)) {
+  for (const [folder, name, staysOut] of notes) {
+    const path = relative(context, join(folder, name));
+    // A monorepo's .dockerignore usually names it as a pattern for any folder.
+    const covered = [path, `**/${name}`].some((pattern) =>
+      ignored.includes(pattern),
+    );
+    if (existsSync(join(folder, name)) && !covered) {
       console.error(
-        `Add ${path} to .dockerignore, so ${staysOut} out of the image.`,
+        `Add ${path} to ${ignoreFile}, so ${staysOut} out of the image.`,
       );
     }
   }
@@ -177,9 +192,11 @@ function buildImage(root: string, project: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
   const image = `judgment-test-${slug}`;
-  const built = spawnSync("docker", ["build", "-q", "-t", image, root], {
-    stdio: "inherit",
-  });
+  const built = spawnSync(
+    "docker",
+    ["build", "-q", "-t", image, "-f", join(root, "Dockerfile"), context],
+    { stdio: "inherit" },
+  );
   if (built.status !== 0) {
     throw new RunnerError(`docker build failed for ${root}.`);
   }
@@ -207,29 +224,57 @@ function buildImage(root: string, project: string): string {
   return image;
 }
 
-/** Print the run's report, as `judgeval test run` does. Returns how many cases failed. */
-async function reportRun(
+/** What every run of a `--harbor` command plays with. */
+interface HarborSetup {
+  harbor: string[];
+  image: string;
+  /** The variables passed on to every container, by name. */
+  variables: string[];
+  /** The folder the runs' cases, tasks and Harbor's logs are kept in. */
+  work: string;
+  concurrency: number;
+}
+
+/** Start one run, play each of its cases in a container, and return the scored results. */
+async function playWithHarbor(
   client: Judgeval,
+  setup: HarborSetup,
   suiteId: string,
-  name: string,
-  runId: string,
-): Promise<number> {
-  const { results } = await client.testRuns.results(runId);
+  label: string,
+  options: StartRunOptions,
+): ReturnType<PlayRun> {
+  const { harbor, work } = setup;
+  const cases = join(work, "cases");
+  const tasks = join(work, "tasks");
+  for (const folder of [cases, tasks]) {
+    rmSync(folder, { recursive: true, force: true });
+  }
+  const handedOver = await handOver(client, suiteId, label, cases, options);
+  console.log(handedOver.line);
+  if (handedOver.cases > 0) {
+    for (const file of readdirSync(cases).sort()) {
+      writeTask(tasks, join(cases, file), setup.image, setup.variables);
+    }
+    spawnSync(
+      harbor[0],
+      [
+        ...harbor.slice(1),
+        ...["run", "--yes", "--agent", "oracle", "--path", tasks],
+        ...["--jobs-dir", join(work, "jobs")],
+        ...["--n-concurrent", String(setup.concurrency)],
+      ],
+      { stdio: "inherit" },
+    );
+  }
+  const { results } = await client.testRuns.results(handedOver.runId);
   const unscored = results.filter((result) => !result.scored_at).length;
   if (unscored > 0) {
     throw new RunnerError(
-      `${name}: ${unscored} of ${results.length} cases were not scored. ` +
+      `${label}: ${unscored} of ${results.length} cases were not scored. ` +
         `Harbor's job log under ${CONFIG_DIR}/harbor/jobs says why.`,
     );
   }
-  const failures = results.filter((result) => result.passed === false).length;
-  const caseNames = await caseNamesIfFailed(client, suiteId, failures);
-  const links = [link(client, suiteId, "run", runId)];
-  emit(
-    report(name, results, caseNames, links),
-    summary(name, results, caseNames, links),
-  );
-  return failures;
+  return { run_id: handedOver.runId, results };
 }
 
 /**
@@ -239,13 +284,19 @@ async function reportRun(
 export async function runSuites(
   root: string,
   suites: string[],
-  candidate: string | undefined,
-  concurrency: number,
+  options: {
+    candidate: string | undefined;
+    retryFailures: boolean;
+    concurrency: number;
+    /** More variables of this process to pass on to every container, by name. */
+    variables: string[];
+    /** The folder Docker builds from, when not the root. */
+    context: string | undefined;
+  },
 ): Promise<number> {
   const { project, wanted } = wantedSuites(root, suites);
   const harbor = harborCommand();
   const client = await Judgeval.create({ projectName: project });
-  const image = buildImage(root, project);
   // Harbor reads each value from this process's environment. Only set values
   // are passed on: an empty JUDGMENT_API_URL would replace the default one.
   const envFile = join(root, ".env");
@@ -260,45 +311,46 @@ export async function runSuites(
   for (const [name, value] of Object.entries(fromFile)) {
     process.env[name] ??= value;
   }
+  const unset = options.variables.filter((name) => !process.env[name]);
+  if (unset.length > 0) {
+    throw new RunnerError(
+      `--env ${unset.join(", ")}: not set here. Pass a variable's name, not NAME=value.`,
+    );
+  }
   const variables = [
-    ...new Set([...JUDGMENT_VARIABLES, ...Object.keys(fromFile)]),
+    ...new Set([
+      ...JUDGMENT_VARIABLES,
+      ...Object.keys(fromFile),
+      ...options.variables,
+    ]),
   ]
     .filter((name) => process.env[name])
     .sort();
+  const image = buildImage(root, project, options.context ?? root);
   const work = join(root, CONFIG_DIR, "harbor");
   mkdirSync(work, { recursive: true });
   writeFileSync(join(work, ".gitignore"), "*\n");
 
+  const setup = {
+    harbor,
+    image,
+    variables,
+    work,
+    concurrency: options.concurrency,
+  };
   let failures = 0;
   for (const [suiteId, name] of await resolveSuites(client, wanted)) {
-    const cases = join(work, "cases");
-    const tasks = join(work, "tasks");
-    for (const folder of [cases, tasks]) {
-      rmSync(folder, { recursive: true, force: true });
-    }
-    const handedOver = await handOver(
+    const result = await runSuite(
       client,
       suiteId,
       name,
-      cases,
-      runOptions(candidate),
+      (id, label, startOptions) =>
+        playWithHarbor(client, setup, id, label, startOptions),
+      options.retryFailures,
+      runOptions(options.candidate),
     );
-    console.log(handedOver.line);
-    if (handedOver.cases === 0) continue;
-    for (const file of readdirSync(cases).sort()) {
-      writeTask(tasks, join(cases, file), image, variables);
-    }
-    spawnSync(
-      harbor[0],
-      [
-        ...harbor.slice(1),
-        ...["run", "--yes", "--agent", "oracle", "--path", tasks],
-        ...["--jobs-dir", join(work, "jobs")],
-        ...["--n-concurrent", String(concurrency)],
-      ],
-      { stdio: "inherit" },
-    );
-    failures += await reportRun(client, suiteId, name, handedOver.runId);
+    emit(result.markdown, result.text);
+    failures += result.failures;
   }
   return failures;
 }

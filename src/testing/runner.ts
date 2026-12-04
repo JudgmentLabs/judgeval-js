@@ -428,22 +428,26 @@ export async function caseNamesIfFailed(
   );
 }
 
+/**
+ * Start one run of a suite, play its cases and return the scored results:
+ * in this process, or with Harbor. `label` names the run in what is printed.
+ */
+export type PlayRun = (
+  suiteId: string,
+  label: string,
+  options: StartRunOptions,
+) => Promise<{ run_id: string; results: CaseResult[] }>;
+
 /** Run one suite. Returns its Markdown report, its plain summary and how many cases failed. */
 export async function runSuite(
   client: Judgeval,
   suiteId: string,
   name: string,
-  runCase: RunCase,
+  playRun: PlayRun,
   retryFailures: boolean,
-  options: RunOptions,
+  options: StartRunOptions,
 ): Promise<{ markdown: string; text: string; failures: number }> {
-  const finished = await runWithProgress(
-    client,
-    suiteId,
-    name,
-    runCase,
-    options,
-  );
+  const finished = await playRun(suiteId, name, options);
   let results = finished.results;
   const links = [link(client, suiteId, "run", finished.run_id)];
   const failedIds = results
@@ -453,13 +457,10 @@ export async function runSuite(
     // The agent and the judges are both models, so one retry of the failed
     // cases separates a flaky case from a real failure. Only cases that
     // failed: the server's last_failures also matches cases with no checks.
-    const retry = await runWithProgress(
-      client,
-      suiteId,
-      `${name}, retry of failed cases`,
-      runCase,
-      { ...options, case_filter: { kind: "case_ids", case_ids: failedIds } },
-    );
+    const retry = await playRun(suiteId, `${name}, retry of failed cases`, {
+      ...options,
+      case_filter: { kind: "case_ids", case_ids: failedIds },
+    });
     links.push(link(client, suiteId, "retry of failed cases", retry.run_id));
     const retried = new Map(retry.results.map((r) => [r.case_id, r]));
     results = results.map((result) => retried.get(result.case_id) ?? result);
@@ -537,7 +538,6 @@ export async function runSuites(
   const { project, wanted } = wantedSuites(root, suites);
   const runCase = await loadTracedRun(root, project);
   const client = await Judgeval.create({ projectName: project });
-  const options = { ...runOptions(candidate), maxConcurrency: concurrency };
   let failures = 0;
   for (const [suiteId, name] of await resolveSuites(client, wanted)) {
     // Reported as each suite finishes, so a later suite's error loses nothing.
@@ -545,9 +545,13 @@ export async function runSuites(
       client,
       suiteId,
       name,
-      runCase,
+      (id, label, options) =>
+        runWithProgress(client, id, label, runCase, {
+          ...options,
+          maxConcurrency: concurrency,
+        }),
       retryFailures,
-      options,
+      runOptions(candidate),
     );
     emit(result.markdown, result.text);
     failures += result.failures;
