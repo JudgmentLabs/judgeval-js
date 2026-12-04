@@ -52,6 +52,20 @@ afterEach(() => {
 });
 
 describe("TestRunsFactory", () => {
+  test("a read whose request fails is sent again; a write is not", async () => {
+    let requests = 0;
+    globalThis.fetch = mock(() => {
+      if (++requests === 1)
+        return Promise.reject(new TypeError("fetch failed"));
+      return Promise.resolve(new Response('{"results":[]}', { status: 200 }));
+    }) as unknown as typeof fetch;
+    const runs = new TestRunsFactory(client, "p1", "proj");
+    expect(await runs.results("r1")).toEqual({ results: [] } as never);
+
+    requests = 0;
+    await expect(runs.score("r1")).rejects.toThrow("fetch failed");
+  });
+
   test("start posts the options to the test's runs", async () => {
     const calls = stubFetch({ run_id: "r1", test_suite_version: 2, cases: [] });
     await new TestRunsFactory(client, "p1", "proj").start("t1", {

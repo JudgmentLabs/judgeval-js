@@ -5,6 +5,7 @@ import { JudgevalAPIError } from "../sql/client";
 import { getTraceRuntime } from "../trace/runtime";
 import { Tracer } from "../trace/Tracer";
 import { pLimit } from "../utils/p-limit";
+import { retry } from "../utils/retry";
 import { sleep } from "../utils/sleep";
 
 /** How a judge's output must compare to `expected` for the check to pass. */
@@ -424,15 +425,20 @@ class ProjectTestSuitesClient {
     for (const [key, value] of Object.entries(options.query ?? {})) {
       url.searchParams.set(key, String(value));
     }
-    const response = await fetch(url, {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this._client.getApiKey()}`,
-        "X-Organization-Id": this._client.getOrganizationId(),
-      },
-      body: method === "GET" ? undefined : JSON.stringify(options.body ?? {}),
-    });
+    const send = () =>
+      fetch(url, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this._client.getApiKey()}`,
+          "X-Organization-Id": this._client.getOrganizationId(),
+        },
+        body: method === "GET" ? undefined : JSON.stringify(options.body ?? {}),
+      });
+    // fetch rejects only when the request itself fails, such as on a
+    // connection the server closed while a long agent run kept this process
+    // busy. A read is safe to send again.
+    const response = await (method === "GET" ? retry(send) : send());
     if (!response.ok) {
       throw new JudgevalAPIError(
         response.status,
