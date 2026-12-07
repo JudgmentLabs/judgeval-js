@@ -1,5 +1,5 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import { JudgmentTracerProvider } from "../../trace/JudgmentTracerProvider";
+import { AsyncLocalStorage } from "async_hooks";
+import { getTraceRuntime } from "../../trace/runtime";
 import { Logger } from "../../utils/logger";
 import { VERSION } from "../../version";
 import {
@@ -498,7 +498,7 @@ function traced(
       error: undefined,
       caller: undefined,
     };
-    const provider = JudgmentTracerProvider.getInstance();
+    const provider = getTraceRuntime();
     const started = attempt(() => startCallSpan(prepared, options));
     const run = () =>
       records.run(record, () => handler(prepared.request, context));
@@ -644,7 +644,7 @@ function startCallSpan(
   prepared: PreparedCall,
   options: InstrumentMcpServerOptions,
 ) {
-  const provider = JudgmentTracerProvider.getInstance();
+  const provider = getTraceRuntime();
   const meta = prepared.request.params?._meta ?? {};
   // A long-lived server/HTTP span must not accidentally parent every tool call.
   const current = trace.deleteSpan(provider.getCurrentContext());
@@ -767,9 +767,9 @@ function prepareCall(
       attempt(() => options.sessionId?.(requestInfo(context))),
     ) ??
     stringOrUndefined(
-      getBaggage(
-        JudgmentTracerProvider.getInstance().getCurrentContext(),
-      )?.getEntry("judgment.session_id")?.value,
+      getBaggage(getTraceRuntime().getCurrentContext())?.getEntry(
+        "judgment.session_id",
+      )?.value,
     ) ??
     (names.conversationId !== undefined &&
     (declared.has(argumentNames(names)[2]) || !injected)

@@ -1,9 +1,9 @@
-import { randomUUID } from "node:crypto";
-
 const PREFIX = "mcp-session-v1.";
 const LEGACY_PREFIX = "judgment-mcp-v1.";
 const MAX_TOKEN_LENGTH = 4096;
 const MAX_INITIALIZE_BYTES = 8192;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 export interface ClientIdentity {
   readonly name?: string;
@@ -28,7 +28,7 @@ export function readClientIdentity(token: string | undefined): ClientIdentity {
     return {};
   try {
     const value: unknown = JSON.parse(
-      Buffer.from(token.slice(prefix.length), "base64url").toString("utf8"),
+      decodeBase64Url(token.slice(prefix.length)),
     );
     if (typeof value !== "object" || value === null) return {};
     return {
@@ -96,7 +96,7 @@ async function initializeToken(
     parsedBody === undefined ? await readInitializeBody(request) : parsedBody;
   if (
     parsedBody !== undefined &&
-    Buffer.byteLength(JSON.stringify(parsedBody), "utf8") > MAX_INITIALIZE_BYTES
+    encoder.encode(JSON.stringify(parsedBody)).byteLength > MAX_INITIALIZE_BYTES
   )
     return undefined;
   return identityToken(message);
@@ -119,7 +119,13 @@ async function readInitializeBody(request: Request): Promise<unknown> {
   } finally {
     void reader.cancel().catch(() => {});
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  const combined = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(decoder.decode(combined));
 }
 
 function identityToken(message: unknown): string | undefined {
@@ -144,17 +150,36 @@ function identityToken(message: unknown): string | undefined {
   if (name === undefined) return undefined;
   const token =
     PREFIX +
-    Buffer.from(
+    encodeBase64Url(
       JSON.stringify({
         name,
         version: text(Reflect.get(info, "version")),
         protocolVersion,
-        nonce: randomUUID(),
+        nonce: crypto.randomUUID(),
       }),
-    ).toString("base64url");
+    );
   return token.length <= MAX_TOKEN_LENGTH ? token : undefined;
 }
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function encodeBase64Url(value: string): string {
+  const bytes = encoder.encode(value);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+function decodeBase64Url(value: string): string {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return decoder.decode(bytes);
 }

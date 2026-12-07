@@ -28,6 +28,13 @@ import { z } from "zod/v4";
 import { z as z3 } from "zod/v3";
 import { BaseTracer } from "../../trace/BaseTracer";
 import { JudgmentTracerProvider } from "../../trace/JudgmentTracerProvider";
+import { setTraceRuntime } from "../../trace/runtime";
+import { WorkerTracerProvider } from "../../workers/WorkerTracerProvider";
+import {
+  instrumentMcpServer as instrumentWorkersMcpServer,
+  markMcpCallError as markWorkersMcpCallError,
+  setMcpCaller as setWorkersMcpCaller,
+} from "../../workers";
 import { NoOpSpanExporter } from "../../trace/exporters/NoOpSpanExporter";
 import { NoOpSpanProcessor } from "../../trace/processors/NoOpSpanProcessor";
 import type { JudgmentSpanExporter } from "../../trace/exporters/JudgmentSpanExporter";
@@ -1531,4 +1538,76 @@ test("a custom model argument leaves a tool's llm_model untouched", () => {
     business: { llm_model: "tool-model" },
     disabledHandoff: { llm_model: "tool-model", conversation_id: "extra" },
   });
+});
+
+test("judgeval/workers exports instrumentMcpServer and records spans via WorkerTracerProvider", async () => {
+  const spans = new InMemorySpanExporter();
+  const tracer = new TestTracer(
+    new BasicTracerProvider({
+      spanProcessors: [new SimpleSpanProcessor(spans)],
+    }),
+  );
+  const provider = WorkerTracerProvider.getInstance();
+  setTraceRuntime(provider);
+  provider.register(tracer);
+  provider.setActive(tracer);
+  cleanups.push(() => {
+    provider.deregister(tracer);
+    setTraceRuntime(JudgmentTracerProvider.getInstance());
+  });
+
+  const server = new McpServerV1({ name: "workers-greeter", version: "1" });
+  server.registerTool(
+    "greet",
+    {
+      inputSchema: z.object({ name: z.string(), fail: z.boolean().optional() }),
+    },
+    ({ fail }) => {
+      setWorkersMcpCaller({ customerId: "cust-w", userId: "user-w" });
+      provider.getTracer("tool").startSpan("downstream").end();
+      if (fail) {
+        markWorkersMcpCallError(new Error("boom"));
+        return { isError: true, content: [{ type: "text", text: "boom" }] };
+      }
+      return { content: [{ type: "text", text: "ok" }] };
+    },
+  );
+  instrumentWorkersMcpServer(server, {
+    serverName: "workers-mcp",
+    captureErrorMessages: true,
+  });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new ClientV1({ name: "client-日本語", version: "1" });
+  await client.connect(clientSide);
+  cleanups.push(() => client.close());
+
+  await client.callTool({
+    name: "greet",
+    arguments: { name: "Ada", intent: "Say hello" },
+  });
+  await client.callTool({
+    name: "greet",
+    arguments: { name: "Ada", fail: true },
+  });
+
+  const finished = spans.getFinishedSpans();
+  const toolSpans = finished.filter((s) => s.name === "tools/call greet");
+  const childSpans = finished.filter((s) => s.name === "downstream");
+  expect(toolSpans).toHaveLength(2);
+  expect(childSpans).toHaveLength(2);
+  expect(childSpans[0]!.spanContext().traceId).toBe(
+    toolSpans[0]!.spanContext().traceId,
+  );
+  expect(childSpans[0]!.parentSpanContext?.spanId).toBe(
+    toolSpans[0]!.spanContext().spanId,
+  );
+  expect(toolSpans[0]!.attributes).toMatchObject({
+    "judgment.mcp.server_name": "workers-mcp",
+    "judgment.mcp.tool_name": "greet",
+    "judgment.mcp.client_name": "client-日本語",
+    "judgment.customer_id": "cust-w",
+    "judgment.customer_user_id": "user-w",
+  });
+  expect(toolSpans[1]!.attributes["judgment.mcp.error_message"]).toBe("boom");
 });

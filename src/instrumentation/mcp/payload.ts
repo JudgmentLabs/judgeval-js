@@ -1,4 +1,5 @@
 const MAX_PAYLOAD_BYTES = 128 * 1024;
+const encoder = new TextEncoder();
 
 /** Redact a detached snapshot; failures and oversized payloads omit the field. */
 export function capturePayload(
@@ -21,7 +22,7 @@ function boundedSnapshot(value: unknown): unknown {
   const serialized = JSON.stringify(value, finiteNumbers);
   if (
     serialized === undefined ||
-    Buffer.byteLength(serialized) > MAX_PAYLOAD_BYTES
+    encoder.encode(serialized).byteLength > MAX_PAYLOAD_BYTES
   )
     throw new Error("MCP payload exceeds capture limit");
   return JSON.parse(serialized) as unknown;
