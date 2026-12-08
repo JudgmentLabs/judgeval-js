@@ -83,7 +83,7 @@ const usage = {
   inputTokens: 5000,
   outputTokens: 250,
   cacheReadTokens: 1600,
-  cacheWriteTokens: 0,
+  cacheWriteTokens: 400,
 };
 
 /** The shape of a real turn: two tool steps (one tool fails), then the reply. */
@@ -170,10 +170,13 @@ test("traces a turn as agent, model and tool spans", async () => {
   );
   expect(
     attr(first, AttributeKeys.JUDGMENT_USAGE_NON_CACHED_INPUT_TOKENS),
-  ).toBe(3400);
+  ).toBe(3000);
   expect(
     attr(first, AttributeKeys.JUDGMENT_USAGE_CACHE_READ_INPUT_TOKENS),
   ).toBe(1600);
+  expect(
+    attr(first, AttributeKeys.JUDGMENT_USAGE_CACHE_CREATION_INPUT_TOKENS),
+  ).toBe(400);
   expect(attr(first, AttributeKeys.JUDGMENT_USAGE_OUTPUT_TOKENS)).toBe(250);
   expect(attr(last, AttributeKeys.JUDGMENT_USAGE_OUTPUT_TOKENS)).toBe(90);
   // The first step ends when it asks for tools, not after they run.

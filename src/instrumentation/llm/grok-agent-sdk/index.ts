@@ -301,7 +301,10 @@ export function traceGrokAgent(
             non_cached_input_tokens:
               usage.inputTokens === undefined
                 ? undefined
-                : usage.inputTokens - (usage.cacheReadTokens ?? 0),
+                : // Input tokens include the cached ones, read and written.
+                  usage.inputTokens -
+                  (usage.cacheReadTokens ?? 0) -
+                  (usage.cacheWriteTokens ?? 0),
             cache_read_input_tokens: usage.cacheReadTokens,
             cache_creation_input_tokens: usage.cacheWriteTokens,
             output_tokens: usage.outputTokens,
