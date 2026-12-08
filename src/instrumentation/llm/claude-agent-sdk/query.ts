@@ -212,6 +212,7 @@ export class QueryRecorder {
         output: [],
         end: now,
       };
+      this.setConversationId(request.span, message.parent_tool_use_id);
       thread.nextStart = undefined;
     }
     request.end = now;
@@ -446,6 +447,23 @@ export class QueryRecorder {
         span,
       );
     }
+  }
+
+  /**
+   * One ID per message history: the Agent SDK session's, and a subagent's
+   * own under it, keyed by the tool call that started it.
+   */
+  private setConversationId(
+    span: Span,
+    parentToolUseId: string | null | undefined,
+  ): void {
+    const id = this.sdkSessionId;
+    if (!id) return;
+    BaseTracer.setAttribute(
+      AttributeKeys.GEN_AI_CONVERSATION_ID,
+      parentToolUseId ? `${id}:${parentToolUseId}` : id,
+      span,
+    );
   }
 
   private startSpan(

@@ -363,6 +363,11 @@ describe("wrapClaudeAgentQuery", () => {
     expect(parentOf(bash)).toBe(taskId);
     const subResponses = responses.filter((s) => parentOf(s) === taskId);
     expect(subResponses).toHaveLength(2);
+    for (const span of responses) {
+      expect(attr(span, AttributeKeys.GEN_AI_CONVERSATION_ID)).toBe(
+        subResponses.includes(span) ? `${SESSION_ID}:task_1` : SESSION_ID,
+      );
+    }
     // The subagent's model input is its own conversation, not the parent's.
     expect(json(subResponses[1], AttributeKeys.JUDGMENT_INPUT)).toEqual([
       {
