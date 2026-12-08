@@ -425,6 +425,24 @@ test("an SDK span opened inside a tool keeps the tool's session ID", async () =>
   );
 });
 
+test("records a span whose start arrives after its end", async () => {
+  const release = holdStarts(["custom"]);
+  await withTrace("Workflow", () =>
+    withCustomSpan(() => Promise.resolve("done"), {
+      data: { name: "fast_step" },
+    }),
+  );
+  await release();
+  await settle();
+
+  expect(parentOf(named("custom fast_step"))).toBe(
+    named("Workflow").spanContext().spanId,
+  );
+  expect(
+    exporter.getFinishedSpans().filter((s) => s.name === "custom fast_step"),
+  ).toHaveLength(1);
+});
+
 test("a span opened inside a tool whose start is delayed nests under the tool", async () => {
   fakeOpenAI([callWeather, reply]);
   const release = holdStarts(["function", "custom"]);

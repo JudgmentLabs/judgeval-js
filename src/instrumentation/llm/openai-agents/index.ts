@@ -317,6 +317,11 @@ function currentAgentsSpan(): AgentsSpan | undefined {
  */
 const roots = new Map<string, Root>();
 const spans = new Map<string, Open>();
+/**
+ * SDK spans Judgment has opened or seen end. A slower processor ahead of this
+ * one can deliver a span's start after its end, which mustn't open it again.
+ */
+const handled = new WeakSet<AgentsSpan>();
 /** Set while a span opens, whose own context lookup mustn't open it again. */
 let opening = false;
 
@@ -467,6 +472,7 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
       };
       open.agent = agentsSpan.spanData.type === "agent" ? open : parent?.agent;
       spans.set(agentsSpan.spanId, open);
+      handled.add(agentsSpan);
       return open;
     } finally {
       opening = wasOpening;
@@ -518,18 +524,22 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
 
     onSpanStart: (agentsSpan) => {
       dontThrow("judgmentTracingProcessor.onSpanStart", () => {
-        // The span may already be open (by a context lookup, or by another
-        // processor instance), or already ended, behind a slower processor.
-        if (!agentsSpan.endedAt && !spans.has(agentsSpan.spanId)) {
-          openSpan(agentsSpan);
-        }
+        // A context lookup or another processor instance may have opened it,
+        // or its end may have come first.
+        if (!handled.has(agentsSpan)) openSpan(agentsSpan);
       });
       return resolved;
     },
 
     onSpanEnd: (agentsSpan) => {
       dontThrow("judgmentTracingProcessor.onSpanEnd", () => {
-        const open = spans.get(agentsSpan.spanId);
+        // When the end comes before the start, open the span now.
+        const open =
+          spans.get(agentsSpan.spanId) ??
+          (!handled.has(agentsSpan) && roots.has(agentsSpan.traceId)
+            ? openSpan(agentsSpan)
+            : undefined);
+        handled.add(agentsSpan);
         if (!open) return;
         spans.delete(agentsSpan.spanId);
         const { span, agent } = open;
