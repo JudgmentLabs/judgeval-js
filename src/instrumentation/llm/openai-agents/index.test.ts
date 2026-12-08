@@ -276,7 +276,7 @@ test("nests spans created inside a tool under the tool's span", async () => {
   const lookup = BaseTracer.observe(() => fetchForecast(), {
     spanName: "lookup",
   });
-  // Inside an observed caller too, whose span the tool's must replace.
+  // The tool's span, not the observed caller's, must parent `lookup`.
   await BaseTracer.observe(() => run(weatherAgent(lookup), "Weather?"))();
   await settle();
 

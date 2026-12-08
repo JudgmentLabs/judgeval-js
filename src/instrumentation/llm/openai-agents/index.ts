@@ -175,8 +175,8 @@ const resolved = Promise.resolve();
  * Spans carry the trace's `groupId` as their Judgment session ID, unless the
  * active trace already has one set with `Tracer.setSessionId`. A run inside
  * `Tracer.observe` nests under the observed span, and spans you create inside a
- * tool (with `Tracer.observe`, a `wrapOpenAI` client or `instrumentMcpServer`)
- * nest under the tool's span.
+ * tool (with `Tracer.observe` or a `wrapOpenAI` client) nest under the tool's
+ * span.
  *
  * Model inputs, outputs and usage are only recorded when the SDK includes
  * sensitive data in traces (its default). Don't also wrap the model's OpenAI
