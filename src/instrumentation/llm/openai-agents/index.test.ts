@@ -388,6 +388,26 @@ test("records usage from Chat Completions models", async () => {
     attr(model, AttributeKeys.JUDGMENT_USAGE_NON_CACHED_INPUT_TOKENS),
   ).toBe(60);
   expect(attr(model, AttributeKeys.JUDGMENT_USAGE_OUTPUT_TOKENS)).toBe(20);
+  const observation = JSON.parse(
+    attr(model, AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION) as string,
+  );
+  expect(observation).toEqual({
+    model: "gpt-test",
+    input: [
+      {
+        type: "message",
+        role: "user",
+        content: [{ type: "text", text: "Hi" }],
+      },
+    ],
+    output: [
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "Hi there." }],
+      },
+    ],
+  });
 });
 
 test("marks the root as an error when the run fails", async () => {
@@ -447,7 +467,7 @@ test("a nested run's failure doesn't fail the run that recovered from it", async
       "inner",
       "tool",
       { type: "task", name: "inner" },
-      { error: { message: "Max turns exceeded" } },
+      { error: { message: "Error in agent run" } },
     ),
   ];
   await p.onTraceStart(sdkTrace);
@@ -519,4 +539,23 @@ test("the SDK's shutdown exports the run's spans", async () => {
   await judgmentTracingProcessor().shutdown();
 
   expect(named("invoke_agent Forecaster")).toBeDefined();
+});
+
+test("a run a max-turns handler recovers isn't marked as failed", async () => {
+  fakeOpenAI([callWeather, callWeather]);
+  const result = await run(
+    weatherAgent(() => Promise.resolve("sunny")),
+    "Weather in Paris?",
+    {
+      maxTurns: 1,
+      tracing: { includeTaskAndTurnSpans: false },
+      errorHandlers: {
+        maxTurns: () => ({ finalOutput: "Weather unavailable." }),
+      },
+    },
+  );
+  expect(result.finalOutput).toBe("Weather unavailable.");
+  await settle();
+
+  expect(named("Agent workflow").status.code).not.toBe(SpanStatusCode.ERROR);
 });
