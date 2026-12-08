@@ -3,6 +3,7 @@ import {
   Agent,
   run,
   setDefaultOpenAIClient,
+  setOpenAIAPI,
   setTraceProcessors,
   setTracingDisabled,
   tool,
@@ -119,14 +120,9 @@ let exporter: InMemorySpanExporter;
 let processor: JudgmentSpanProcessor;
 let cleanup: () => void;
 
-/** Waits for the SDK's trace end, which is dispatched after `run` returns. */
+/** Export the finished spans. The SDK ends the trace before `run` returns. */
 async function settle(): Promise<void> {
-  let count = -1;
-  while (exporter.getFinishedSpans().length !== count) {
-    count = exporter.getFinishedSpans().length;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    await processor.forceFlush();
-  }
+  await processor.forceFlush();
 }
 
 beforeEach(() => {
@@ -281,4 +277,81 @@ test("never throws into the SDK, even before Tracer.init", async () => {
   );
   expect(result.finalOutput).toBe("Sunny in Paris.");
   cleanup = () => {};
+});
+
+test("names a handoff after both agents", async () => {
+  fakeOpenAI([
+    response("resp_1", [
+      {
+        type: "function_call",
+        id: "fc_1",
+        call_id: "call_1",
+        name: "transfer_to_booker",
+        arguments: "{}",
+        status: "completed",
+      },
+    ]),
+    reply,
+  ]);
+  const booker = new Agent({ name: "booker", model: "gpt-test" });
+  await run(
+    new Agent({ name: "triage", model: "gpt-test", handoffs: [booker] }),
+    "Book it",
+  );
+  await settle();
+
+  expect(named("handoff triage -> booker")).toBeDefined();
+  expect(named("invoke_agent booker")).toBeDefined();
+});
+
+test("records usage from Chat Completions models", async () => {
+  setOpenAIAPI("chat_completions");
+  try {
+    fakeOpenAI([
+      {
+        id: "chatcmpl_1",
+        object: "chat.completion",
+        created: 0,
+        model: "gpt-test",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "Hi there." },
+            finish_reason: "stop",
+          },
+        ],
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 20,
+          total_tokens: 120,
+          prompt_tokens_details: { cached_tokens: 40 },
+        },
+      },
+    ]);
+    await run(new Agent({ name: "Forecaster", model: "gpt-test" }), "Hi");
+  } finally {
+    setOpenAIAPI("responses");
+  }
+  await settle();
+
+  const model = named("generate_content");
+  expect(attr(model, AttributeKeys.JUDGMENT_LLM_MODEL_NAME)).toBe("gpt-test");
+  expect(
+    attr(model, AttributeKeys.JUDGMENT_USAGE_NON_CACHED_INPUT_TOKENS),
+  ).toBe(60);
+  expect(attr(model, AttributeKeys.JUDGMENT_USAGE_OUTPUT_TOKENS)).toBe(20);
+});
+
+test("marks the root as an error when the run fails", async () => {
+  fakeOpenAI([callWeather, callWeather]);
+  await expect(
+    run(
+      weatherAgent(() => Promise.resolve("sunny")),
+      "Weather in Paris?",
+      { maxTurns: 1 },
+    ),
+  ).rejects.toThrow();
+  await settle();
+
+  expect(named("Agent workflow").status.code).toBe(SpanStatusCode.ERROR);
 });

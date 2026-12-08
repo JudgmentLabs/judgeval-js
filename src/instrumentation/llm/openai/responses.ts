@@ -15,7 +15,7 @@ import {
   proxyAsyncIterable,
 } from "../../../utils/wrappers";
 
-function recordUsage(span: Span, usage: ResponseUsage): void {
+export function recordUsage(span: Span, usage: ResponseUsage): void {
   dontThrow("responses.recordUsage", () => {
     const cacheRead = usage.input_tokens_details.cached_tokens;
     const sum = usage.input_tokens + usage.output_tokens + cacheRead;
