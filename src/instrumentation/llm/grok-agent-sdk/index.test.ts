@@ -191,6 +191,87 @@ test("traces a turn as agent, model and tool spans", async () => {
   expect(weather.status.message).toContain("Weather service down");
 });
 
+test("records each model call's conversation for Conversation View", async () => {
+  const spans = await run(plannerTurn(), "composer-2.5");
+  const [first, last] = spans.filter((s) => s.name === "generate_content");
+  const observation = (span: ReadableSpan) =>
+    JSON.parse(
+      attr(span, AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION) as string,
+    );
+  const prompt = {
+    type: "message",
+    role: "user",
+    content: [{ type: "text", text: "Plan a trip to Chicago" }],
+  };
+  const lookingUp = {
+    type: "message",
+    role: "assistant",
+    content: [{ type: "text", text: "Looking up flights." }],
+  };
+  const calls = [
+    {
+      type: "tool_call",
+      call_id: "c1",
+      name: "search_flights",
+      arguments: { to: "ORD" },
+    },
+    {
+      type: "tool_call",
+      call_id: "c2",
+      name: "get_weather",
+      arguments: { city: "Chicago" },
+    },
+  ];
+  expect(observation(first)).toEqual({
+    model: "composer-2.5",
+    input: [prompt],
+    output: [lookingUp, ...calls],
+  });
+  expect(observation(last).input).toEqual([
+    prompt,
+    lookingUp,
+    ...calls,
+    {
+      type: "tool_result",
+      call_id: "c1",
+      output: [{ type: "text", text: '{"flight":"AA 2302"}' }],
+    },
+    {
+      type: "tool_result",
+      call_id: "c2",
+      output: [{ type: "text", text: "Weather service down" }],
+      error: { message: "Tool failed" },
+    },
+  ]);
+  expect(observation(last).output).toEqual([
+    {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "text", text: "Booked AA 2302." }],
+    },
+  ]);
+});
+
+test("a tool that returns within the same millisecond still has a duration", async () => {
+  second = 0;
+  const started = event("actions.requested", {
+    calls: [{ callId: "c1", toolName: "find_office" }],
+  });
+  const spans = await run([
+    event("turn.started"),
+    event("step.started"),
+    started,
+    {
+      ...event("action.result", { callId: "c1", output: "ok" }),
+      at: started.at,
+    },
+    event("turn.completed"),
+  ]);
+  const tool = spans.find((s) => s.name === "execute_tool find_office")!;
+  const nanos = (t: [number, number]) => t[0] * 1e9 + t[1];
+  expect(nanos(tool.endTime)).toBeGreaterThan(nanos(tool.startTime));
+});
+
 test("nests a subagent's tool calls under the tool call that started it", async () => {
   second = 0;
   const spans = await run([

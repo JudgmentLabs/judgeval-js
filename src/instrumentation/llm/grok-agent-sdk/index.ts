@@ -1,4 +1,13 @@
-import { trace, type Context, type Span } from "@opentelemetry/api";
+import {
+  trace,
+  type Context,
+  type Span,
+  type TimeInput,
+} from "@opentelemetry/api";
+import type {
+  ConversationItem,
+  ConversationJson,
+} from "../../../internal/api/models";
 import { AttributeKeys } from "../../../JudgmentAttributeKeys";
 import { BaseTracer } from "../../../trace/BaseTracer";
 import { getTraceRuntime } from "../../../trace/runtime";
@@ -64,16 +73,42 @@ interface Step {
   /** When the model finished: when it asked for tools, or the step ended. */
   end?: Date;
   text: string;
+  /** The conversation the model was given, and what it added. */
+  input: ConversationItem[];
+  output: ConversationItem[];
+}
+
+interface Tool {
+  span: Span;
+  context: Context;
+  start: Date;
+  /** Called by the turn's own model, not a subagent's. */
+  main: boolean;
 }
 
 interface Turn {
   span: Span;
   context: Context;
   steps: Step[];
-  tools: Map<string, { span: Span; context: Context }>;
+  tools: Map<string, Tool>;
   input: string[];
+  /** The turn's conversation so far: prompts, model messages, tool calls and results. */
+  history: ConversationItem[];
   output?: string;
 }
+
+const userMessage = (text: string): ConversationItem => ({
+  type: "message",
+  role: "user",
+  content: [{ type: "text", text }],
+});
+
+/**
+ * Event times are whole milliseconds, so a fast tool can start and end in
+ * the same one. Keep its duration positive (by a microsecond).
+ */
+const after = (start: Date, end: Date): TimeInput =>
+  end > start ? end : start.getTime() + 0.001;
 
 /**
  * Create a hook handler that sends `@grok/agent-sdk` turns to Judgment.
@@ -139,8 +174,23 @@ export function traceGrokAgent(
   };
 
   const endStep = (step: Step, at: Date) => {
+    BaseTracer.setInput(step.input, step.span);
     BaseTracer.setOutput(step.text, step.span);
+    BaseTracer.setConversationObservation(
+      { model: options.model, input: step.input, output: step.output },
+      step.span,
+    );
     step.span.end(step.end ?? at);
+  };
+
+  /** Add a model message or tool call to the step and the turn's conversation. */
+  const addOutput = (
+    turn: Turn,
+    step: Step | undefined,
+    item: ConversationItem,
+  ) => {
+    step?.output.push(item);
+    turn.history.push(item);
   };
 
   /** End the turn, with `error` if it failed; without one if cancelled. */
@@ -152,14 +202,14 @@ export function traceGrokAgent(
   ) => {
     turns.delete(key);
     for (const step of turn.steps) endStep(step, at);
-    for (const { span } of turn.tools.values()) {
+    for (const { span, start } of turn.tools.values()) {
       if (!outcome.cancelled) {
         BaseTracer.setError(
           outcome.error ?? new Error("The turn ended before the tool returned"),
           span,
         );
       }
-      span.end(at);
+      span.end(after(start, at));
     }
     BaseTracer.setOutput(turn.output ?? "", turn.span);
     if (outcome.error) BaseTracer.setError(outcome.error, turn.span);
@@ -184,6 +234,7 @@ export function traceGrokAgent(
       if (running) {
         // A follow-up steered into the running turn.
         running.input.push(data.text ?? "");
+        running.history.push(userMessage(data.text ?? ""));
         BaseTracer.setInput(running.input, running.span);
       } else {
         prompts.set(key, [...(prompts.get(key) ?? []), data.text ?? ""]);
@@ -209,6 +260,7 @@ export function traceGrokAgent(
         steps: [],
         tools: new Map(),
         input,
+        history: input.map(userMessage),
       });
       return;
     }
@@ -232,6 +284,8 @@ export function traceGrokAgent(
             sessionId,
           ),
           text: "",
+          input: [...turn.history],
+          output: [],
         });
         break;
       case "step.completed":
@@ -260,6 +314,13 @@ export function traceGrokAgent(
         if (data.parentCallId) break;
         if (step) step.text += data.text ?? "";
         turn.output = data.text;
+        if (data.text) {
+          addOutput(turn, step, {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "text", text: data.text }],
+          });
+        }
         break;
       case "actions.requested":
         // The model is done once it asks for tools; running them isn't its time.
@@ -276,10 +337,21 @@ export function traceGrokAgent(
             sessionId,
           );
           BaseTracer.setInput(call.args, span);
+          const main = !call.parentCallId;
           turn.tools.set(call.callId, {
             span,
             context: trace.setSpan(parent, span),
+            start: at,
+            main,
           });
+          if (main) {
+            addOutput(turn, step, {
+              type: "tool_call",
+              call_id: call.callId,
+              name: call.toolName,
+              arguments: (call.args ?? {}) as ConversationJson,
+            });
+          }
         }
         break;
       case "action.result": {
@@ -296,7 +368,23 @@ export function traceGrokAgent(
             tool.span,
           );
         }
-        tool.span.end(at);
+        if (tool.main) {
+          turn.history.push({
+            type: "tool_result",
+            call_id: callId,
+            output: [
+              {
+                type: "text",
+                text:
+                  typeof data.output === "string"
+                    ? data.output
+                    : JSON.stringify(data.output ?? null),
+              },
+            ],
+            ...(data.isError ? { error: { message: "Tool failed" } } : {}),
+          });
+        }
+        tool.span.end(after(tool.start, at));
         break;
       }
       case "turn.completed":
