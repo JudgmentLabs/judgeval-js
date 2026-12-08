@@ -35,8 +35,14 @@ export class Logger {
 
   private static initialize(): void {
     if (!Logger.initialized) {
-      const noColor = process.env.JUDGMENT_NO_COLOR;
-      Logger.useColor = !noColor && process.stderr.isTTY;
+      const noColor =
+        typeof process !== "undefined"
+          ? process.env?.JUDGMENT_NO_COLOR
+          : undefined;
+      Logger.useColor =
+        !noColor &&
+        typeof process !== "undefined" &&
+        Boolean(process.stderr?.isTTY);
 
       if (!Logger.levelSetManually) {
         const logLevel = JUDGMENT_LOG_LEVEL.toLowerCase();
@@ -96,7 +102,11 @@ export class Logger {
     }
 
     // stdout belongs to the MCP stdio protocol, including when export fails.
-    process.stderr.write(formattedMessage + "\n");
+    if (typeof process !== "undefined" && process.stderr?.write) {
+      process.stderr.write(formattedMessage + "\n");
+    } else {
+      console.error(formattedMessage);
+    }
   }
 
   /** Log a debug message. */

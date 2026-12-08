@@ -1,7 +1,8 @@
 function getEnvVar(varName: string): string | null;
 function getEnvVar(varName: string, defaultValue: string): string;
 function getEnvVar(varName: string, defaultValue?: string): string | null {
-  const value = process.env[varName];
+  const value =
+    typeof process !== "undefined" ? process.env?.[varName] : undefined;
   if (!value) {
     return defaultValue ?? null;
   }

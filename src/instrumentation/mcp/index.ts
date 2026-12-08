@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from "async_hooks";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { getTraceRuntime } from "../../trace/runtime";
 import { Logger } from "../../utils/logger";
 import { VERSION } from "../../version";
