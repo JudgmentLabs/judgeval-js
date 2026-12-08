@@ -336,6 +336,51 @@ test("nests spans created inside a tool under the tool's span", async () => {
   );
 });
 
+test("tool spans still nest after another processor is created", async () => {
+  fakeOpenAI([callWeather, reply]);
+  judgmentTracingProcessor(); // created, never registered
+  const lookup = BaseTracer.observe(() => Promise.resolve("sunny"), {
+    spanName: "lookup",
+  });
+  await run(weatherAgent(lookup), "Weather?");
+  await settle();
+
+  expect(parentOf(named("lookup"))).toBe(
+    named("execute_tool get_weather").spanContext().spanId,
+  );
+});
+
+test("tool spans nest even when a slower processor delays the span start", async () => {
+  fakeOpenAI([callWeather, reply]);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const slow = {
+    ...judgmentTracingProcessor(),
+    onTraceStart: () => Promise.resolve(),
+    onTraceEnd: () => Promise.resolve(),
+    onSpanEnd: () => Promise.resolve(),
+    // Holds the tool's start until the tool has run.
+    onSpanStart: (span: { spanData: { type: string } }) =>
+      span.spanData.type === "function" ? held : Promise.resolve(),
+    shutdown: () => Promise.resolve(),
+    forceFlush: () => Promise.resolve(),
+  };
+  setTraceProcessors([slow as never, judgmentTracingProcessor()]);
+  const lookup = BaseTracer.observe(
+    () => {
+      release();
+      return Promise.resolve("sunny");
+    },
+    { spanName: "lookup" },
+  );
+  await run(weatherAgent(lookup), "Weather?");
+  await settle();
+
+  expect(parentOf(named("lookup"))).toBe(
+    named("execute_tool get_weather").spanContext().spanId,
+  );
+});
+
 test("an SDK span opened inside a tool keeps the tool's session ID", async () => {
   fakeOpenAI([callWeather, reply]);
   const observeForecast = BaseTracer.observe(() => Promise.resolve("sunny"), {
@@ -355,9 +400,9 @@ test("an SDK span opened inside a tool keeps the tool's session ID", async () =>
     named("execute_tool get_weather").spanContext().spanId,
   );
   expect(attr(custom, AttributeKeys.JUDGMENT_SESSION_ID)).toBe("tool-session");
-  expect(
-    attr(named("fetch_forecast"), AttributeKeys.JUDGMENT_SESSION_ID),
-  ).toBe("tool-session");
+  expect(attr(named("fetch_forecast"), AttributeKeys.JUDGMENT_SESSION_ID)).toBe(
+    "tool-session",
+  );
 });
 
 test("never throws into the SDK, even before Tracer.init", async () => {
