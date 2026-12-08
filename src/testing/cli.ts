@@ -389,7 +389,7 @@ async function keys(argv: string[]): Promise<number> {
   // Before redeeming, so a file that cannot be written or read does not spend
   // the code.
   appendFileSync(file, "", { mode: 0o600 });
-  const before = readFileSync(file, "utf8");
+  readFileSync(file);
   const response = await fetch(new URL(claim.route, JUDGMENT_API_URL), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -403,6 +403,8 @@ async function keys(argv: string[]): Promise<number> {
     name: string;
     api_key: string;
   };
+  // Read again: the file may have changed while the request was out.
+  const before = readFileSync(file, "utf8");
   writeFileSync(
     file,
     withEnvVars(before, {
