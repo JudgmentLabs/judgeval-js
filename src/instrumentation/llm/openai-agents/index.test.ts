@@ -366,19 +366,30 @@ test("tool spans nest even when a slower processor delays the span start", async
     forceFlush: () => Promise.resolve(),
   };
   setTraceProcessors([slow as never, judgmentTracingProcessor()]);
-  const lookup = BaseTracer.observe(
-    () => {
-      release();
-      return Promise.resolve("sunny");
-    },
-    { spanName: "lookup" },
-  );
+  const started: string[] = [];
+  const onStart = processor.onStart.bind(processor);
+  processor.onStart = (span, ctx) => {
+    started.push(span.name);
+    onStart(span, ctx);
+  };
+  const lookup = BaseTracer.observe(() => Promise.resolve("sunny"), {
+    spanName: "lookup",
+  });
   await run(weatherAgent(lookup), "Weather?");
+  await settle();
+  // The tool's start arrives only after the tool and the trace have ended.
+  release();
+  await held;
   await settle();
 
   expect(parentOf(named("lookup"))).toBe(
     named("execute_tool get_weather").spanContext().spanId,
   );
+  // It doesn't open the tool's span, or a root for it, a second time.
+  expect(started.filter((n) => n === "execute_tool get_weather")).toHaveLength(
+    1,
+  );
+  expect(started.filter((n) => n === "Agent workflow")).toHaveLength(1);
 });
 
 test("an SDK span opened inside a tool keeps the tool's session ID", async () => {
@@ -532,7 +543,7 @@ function sdkSpan(
   spanId: string,
   parentId: string | null,
   spanData: { type: string; [key: string]: unknown },
-  fields: { endedAt?: string; error?: { message: string } } = {},
+  fields: { error?: { message: string } } = {},
 ) {
   return {
     traceId: "trace_1",
@@ -540,7 +551,7 @@ function sdkSpan(
     parentId,
     spanData,
     startedAt: null,
-    endedAt: fields.endedAt ?? null,
+    endedAt: null as string | null,
     error: fields.error ?? null,
   };
 }
@@ -575,10 +586,10 @@ test("a span's end that arrives after its trace's still records its data", async
     "tool",
     null,
     { type: "function", name: "get_weather", input: "Paris", output: "sunny" },
-    { endedAt: "2026-01-01T00:00:00.000Z" },
   );
   await p.onTraceStart(sdkTrace);
   await p.onSpanStart(tool);
+  tool.endedAt = "2026-01-01T00:00:00.000Z";
   // Another processor held up the span's end callback.
   await p.onTraceEnd(sdkTrace);
   await p.onSpanEnd(tool);

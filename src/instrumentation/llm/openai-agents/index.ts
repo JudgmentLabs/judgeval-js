@@ -365,7 +365,9 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
     if (!sdkSpan || ctx.getValue(AGENTS_SPAN_ID) === sdkSpan.spanId) return ctx;
     const open =
       spans.get(sdkSpan.spanId) ??
-      (roots.has(sdkSpan.traceId) ? openSpan(sdkSpan) : undefined);
+      (roots.has(sdkSpan.traceId) && !sdkSpan.endedAt
+        ? openSpan(sdkSpan)
+        : undefined);
     return open?.context ?? ctx;
   });
 
@@ -498,9 +500,11 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
 
     onSpanStart: (agentsSpan) => {
       dontThrow("judgmentTracingProcessor.onSpanStart", () => {
-        // The span may already be open: by a context lookup, or by another
-        // processor instance.
-        if (!spans.has(agentsSpan.spanId)) openSpan(agentsSpan);
+        // The span may already be open (by a context lookup, or by another
+        // processor instance), or already ended, behind a slower processor.
+        if (!agentsSpan.endedAt && !spans.has(agentsSpan.spanId)) {
+          openSpan(agentsSpan);
+        }
       });
       return resolved;
     },
