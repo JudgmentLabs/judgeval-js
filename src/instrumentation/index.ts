@@ -1,8 +1,9 @@
 import type { OpenAI } from "openai";
 import { wrapAnthropicManagedAgents } from "./llm/anthropic-managed-agents";
+import { traceGrokAgent } from "./llm/grok-agent-sdk";
 import { wrapOpenAI } from "./llm/openai";
 
-export { wrapAnthropicManagedAgents, wrapOpenAI };
+export { traceGrokAgent, wrapAnthropicManagedAgents, wrapOpenAI };
 
 /**
  * Wrap a supported LLM client to add automatic tracing.
