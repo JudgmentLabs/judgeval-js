@@ -72,9 +72,9 @@ async function* observePrompt(
 ): AsyncGenerator<PromptMessage> {
   for await (const message of prompt) {
     // The SDK lists each turn's prompts by uuid, so give every prompt one.
-    const stamped = message.uuid
-      ? message
-      : { ...message, uuid: crypto.randomUUID() };
+    // Node 18 has no global Web Crypto by default; prompts then go unstamped.
+    const uuid = message.uuid ?? globalThis.crypto?.randomUUID?.();
+    const stamped = message.uuid || !uuid ? message : { ...message, uuid };
     recorder.prompt(stamped.message?.content, stamped.uuid);
     yield stamped;
   }

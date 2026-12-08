@@ -754,6 +754,32 @@ describe("wrapClaudeAgentQuery", () => {
     );
   });
 
+  test("a streamed prompt still reaches the SDK without Web Crypto", async () => {
+    const crypto = Object.getOwnPropertyDescriptor(globalThis, "crypto")!;
+    Object.defineProperty(globalThis, "crypto", {
+      value: undefined,
+      configurable: true,
+    });
+    try {
+      const query = wrapClaudeAgentQuery(
+        fakeQuery([
+          assistant("msg_1", { type: "text", text: "Hi!" }),
+          result("Hi!"),
+        ]),
+      );
+      async function* prompt() {
+        yield { message: { content: "Hello" } };
+      }
+      await drain(query({ prompt: prompt() }));
+    } finally {
+      Object.defineProperty(globalThis, "crypto", crypto);
+    }
+
+    expect(
+      json(named("invoke_agent")[0], AttributeKeys.JUDGMENT_INPUT),
+    ).toEqual([{ role: "user", content: "Hello" }]);
+  });
+
   test("a structured result is the turn's output", async () => {
     const query = wrapClaudeAgentQuery(
       fakeQuery([
