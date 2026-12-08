@@ -16,6 +16,7 @@ export {
 } from "./trace";
 
 export {
+  judgmentTracingProcessor,
   wrap,
   wrapAnthropicManagedAgents,
   wrapClaudeAgentQuery,
