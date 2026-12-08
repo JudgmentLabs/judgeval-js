@@ -673,6 +673,87 @@ describe("wrapClaudeAgentQuery", () => {
     ]);
   });
 
+  test("images in prompts and tool results reach the conversation", async () => {
+    const small = { type: "base64", media_type: "image/png", data: "iVBORw0K" };
+    const big = {
+      type: "base64",
+      media_type: "image/jpeg",
+      data: "A".repeat(2 * 1024 * 1024),
+    };
+    const query = wrapClaudeAgentQuery(
+      fakeQuery([
+        assistant("msg_1", {
+          type: "tool_use",
+          id: "tool_1",
+          name: "Screenshot",
+          input: {},
+        }),
+        {
+          type: "user",
+          session_id: SESSION_ID,
+          parent_tool_use_id: null,
+          message: {
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "tool_1",
+                content: [{ type: "image", source: big }],
+              },
+            ],
+          },
+        },
+        assistant("msg_2", { type: "text", text: "Two charts." }),
+        result("Two charts."),
+      ]),
+    );
+    async function* prompt() {
+      yield {
+        message: {
+          content: [
+            { type: "text", text: "Compare these" },
+            { type: "image", source: small },
+            {
+              type: "image",
+              source: { type: "url", url: "https://x.test/a.png" },
+            },
+          ],
+        },
+      };
+    }
+    await drain(query({ prompt: prompt() as never }));
+
+    const second = named("generate_content")[1];
+    const { input } = json(
+      second,
+      AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION,
+    ) as { input: unknown[] };
+    expect(input[0]).toEqual({
+      type: "message",
+      role: "user",
+      content: [
+        { type: "text", text: "Compare these" },
+        {
+          type: "image",
+          source: { type: "base64", data: "iVBORw0K" },
+          media_type: "image/png",
+        },
+        { type: "image", source: { type: "url", url: "https://x.test/a.png" } },
+      ],
+    });
+    expect(input[2]).toEqual({
+      type: "tool_result",
+      call_id: "tool_1",
+      output: [
+        { type: "text", text: "" },
+        { type: "text", text: "[image/jpeg, 1.5 MiB, not recorded]" },
+      ],
+    });
+    // The span's own input stays text.
+    expect(String(attr(second, AttributeKeys.JUDGMENT_INPUT))).not.toContain(
+      "iVBORw0K",
+    );
+  });
+
   test("a structured result is the turn's output", async () => {
     const query = wrapClaudeAgentQuery(
       fakeQuery([

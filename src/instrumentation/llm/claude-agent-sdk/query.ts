@@ -2,6 +2,7 @@ import { trace, type Context, type Span } from "@opentelemetry/api";
 import type {
   ConversationItem,
   ConversationJson,
+  ConversationPart,
 } from "../../../internal/api/models";
 import { AttributeKeys } from "../../../JudgmentAttributeKeys";
 import { BaseTracer } from "../../../trace/BaseTracer";
@@ -26,6 +27,8 @@ interface Block {
   tool_use_id?: string;
   content?: Content;
   is_error?: boolean | null;
+  /** An `image` block's data or URL. */
+  source?: { type: string; media_type?: string; data?: string; url?: string };
 }
 
 interface Usage {
@@ -83,15 +86,52 @@ interface Message {
   tool_calls?: { id: string; name: string; input: unknown }[];
 }
 
+/** Images in a message, kept off it so `judgment.input` stays text. */
+const imagesOf = new WeakMap<Message, ConversationPart[]>();
+
+/** Larger base64 images are recorded as a placeholder, to keep spans small. */
+const MAX_IMAGE_BYTES = 1024 * 1024;
+
+function imagePart(source: Block["source"]): ConversationPart | undefined {
+  if (source?.type === "url" && source.url) {
+    return { type: "image", source: { type: "url", url: source.url } };
+  }
+  if (source?.type !== "base64" || !source.data) return undefined;
+  const bytes = Math.floor((source.data.length * 3) / 4);
+  if (bytes > MAX_IMAGE_BYTES) {
+    const mib = (bytes / (1024 * 1024)).toFixed(1);
+    return {
+      type: "text",
+      text: `[${source.media_type ?? "image"}, ${mib} MiB, not recorded]`,
+    };
+  }
+  return {
+    type: "image",
+    source: { type: "base64", data: source.data },
+    ...(source.media_type ? { media_type: source.media_type } : {}),
+  };
+}
+
+/** `message`, remembering the images in `content` for Conversation View. */
+function withImages(message: Message, content: Content | undefined): Message {
+  const images = blocksOf(content).flatMap((block) => {
+    const part = block.type === "image" ? imagePart(block.source) : undefined;
+    return part ? [part] : [];
+  });
+  if (images.length) imagesOf.set(message, images);
+  return message;
+}
+
 /** Messages in Judgment's conversation format. */
 function conversationItems(messages: Message[]): ConversationItem[] {
   return messages.flatMap((message): ConversationItem[] => {
+    const images = imagesOf.get(message) ?? [];
     if (message.role === "tool") {
       return [
         {
           type: "tool_result",
           call_id: message.tool_call_id,
-          output: [{ type: "text", text: message.content ?? "" }],
+          output: [{ type: "text", text: message.content ?? "" }, ...images],
         },
       ];
     }
@@ -103,15 +143,14 @@ function conversationItems(messages: Message[]): ConversationItem[] {
         arguments: call.input as ConversationJson,
       }),
     );
-    return message.content
-      ? [
-          {
-            type: "message",
-            role: message.role,
-            content: [{ type: "text", text: message.content }],
-          },
-          ...calls,
-        ]
+    const content: ConversationPart[] = [
+      ...(message.content
+        ? [{ type: "text" as const, text: message.content }]
+        : []),
+      ...images,
+    ];
+    return content.length
+      ? [{ type: "message", role: message.role, content }, ...calls]
       : calls;
   });
 }
@@ -193,7 +232,10 @@ export class QueryRecorder {
   prompt(content: Content | undefined, uuid?: string): void {
     dontThrow("ClaudeAgentQuery.prompt", () => {
       this.prompts.push({
-        message: { role: "user", content: textOf(content) },
+        message: withImages(
+          { role: "user", content: textOf(content) },
+          content,
+        ),
         at: new Date(),
         uuid,
       });
@@ -327,11 +369,12 @@ export class QueryRecorder {
         continue;
       }
       const content = textOf(block.content);
-      thread.history.push({
-        role: "tool",
-        tool_call_id: block.tool_use_id,
-        content,
-      });
+      thread.history.push(
+        withImages(
+          { role: "tool", tool_call_id: block.tool_use_id, content },
+          block.content,
+        ),
+      );
       if (backgrounded(message.tool_use_result)) {
         // The real result comes later, in a `task_notification`.
         this.background.add(block.tool_use_id);

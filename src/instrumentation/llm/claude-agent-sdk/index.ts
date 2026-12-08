@@ -105,6 +105,9 @@ async function* observePrompt(
  * subagent's text when you set `forwardSubagentText: true`, so without it
  * the subagent's model spans show its tool calls but not its text.
  *
+ * Images in prompts and tool results are recorded for Conversation View; a
+ * base64 image over 1 MiB is recorded as a placeholder, to keep spans small.
+ *
  * The returned query keeps all its methods (`interrupt()`, `setModel()`, …).
  *
  * @param query - `query` from `@anthropic-ai/claude-agent-sdk`.
