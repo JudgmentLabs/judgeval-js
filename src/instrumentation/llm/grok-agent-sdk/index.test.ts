@@ -279,6 +279,15 @@ test("keeps concurrent sessions apart", async () => {
   expect(new Set(roots.map((r) => r.spanContext().traceId)).size).toBe(2);
 });
 
+test("flushes each finished turn", async () => {
+  const handle = traceGrokAgent();
+  second = 0;
+  expect(handle(event("turn.started"))).toBeUndefined();
+  await handle(event("turn.completed"));
+  // Exported without the test's own flush.
+  expect(exporter.getFinishedSpans()).toHaveLength(1);
+});
+
 test("never throws into the agent server", () => {
   const handle = traceGrokAgent();
   expect(() =>

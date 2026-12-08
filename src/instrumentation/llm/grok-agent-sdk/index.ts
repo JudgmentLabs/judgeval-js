@@ -3,6 +3,7 @@ import { AttributeKeys } from "../../../JudgmentAttributeKeys";
 import { BaseTracer } from "../../../trace/BaseTracer";
 import { getTraceRuntime } from "../../../trace/runtime";
 import { dontThrow } from "../../../utils/dont-throw";
+import { Logger } from "../../../utils/logger";
 
 /*
  * Structural types for the `@grok/agent-sdk` session events we read. Kept
@@ -91,7 +92,8 @@ interface Turn {
  * subagent's model calls, and tool calls made outside a turn aren't traced.
  *
  * Hooks see every session on every channel (HTTP, Slack, schedules), so no
- * per-call wrapping is needed.
+ * per-call wrapping is needed. Each finished turn is flushed right away, so
+ * short-lived runs (`agent-sdk run`, evals) send their trace before exiting.
  *
  * @example
  * ```typescript
@@ -108,7 +110,7 @@ interface Turn {
  */
 export function traceGrokAgent(
   options: TraceGrokAgentOptions = {},
-): (event: GrokSessionEvent, ctx?: GrokHookContext) => void {
+): (event: GrokSessionEvent, ctx?: GrokHookContext) => Promise<void> | void {
   const turns = new Map<string, Turn>();
   /** Prompts received for turns that haven't started yet. */
   const prompts = new Map<string, string[]>();
@@ -308,8 +310,18 @@ export function traceGrokAgent(
     }
   };
 
-  return (event, ctx) =>
+  return (event, ctx) => {
     dontThrow("traceGrokAgent", () => {
       handle(event, ctx);
     });
+    // `agent-sdk run` and evals exit right after a turn, so send it now.
+    // The SDK awaits the hook, holding only this session's next event.
+    if (event.type === "turn.completed" || event.type === "turn.failed") {
+      return BaseTracer.forceFlush().catch((err: unknown) => {
+        Logger.error(
+          `traceGrokAgent: flushing the turn failed: ${String(err)}`,
+        );
+      });
+    }
+  };
 }
