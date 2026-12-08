@@ -21,7 +21,7 @@ import {
   runWithOtelBridgeGate,
 } from "./instrumentation/OtelContextBridge";
 import { noOpTracer } from "./NoOpTracer";
-import { setTraceRuntime } from "./runtime";
+import { refineCurrentContext, setTraceRuntime } from "./runtime";
 
 const TRACER_NAME = "judgeval";
 
@@ -188,7 +188,7 @@ export class JudgmentTracerProvider implements TracerProvider {
    * @returns The current context.
    */
   getCurrentContext(): Context {
-    return _contextStorage.getStore() ?? ROOT_CONTEXT;
+    return refineCurrentContext(_contextStorage.getStore() ?? ROOT_CONTEXT);
   }
 
   /**

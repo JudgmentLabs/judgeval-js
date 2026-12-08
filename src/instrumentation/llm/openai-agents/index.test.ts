@@ -268,6 +268,25 @@ test("nests under an observed span and uses the trace's group ID as session ID",
   ).toBe("conv_1");
 });
 
+test("nests spans created inside a tool under the tool's span", async () => {
+  fakeOpenAI([callWeather, reply]);
+  const fetchForecast = BaseTracer.observe(() => Promise.resolve("sunny"), {
+    spanName: "fetch_forecast",
+  });
+  const lookup = BaseTracer.observe(() => fetchForecast(), {
+    spanName: "lookup",
+  });
+  // Inside an observed caller too, whose span the tool's must replace.
+  await BaseTracer.observe(() => run(weatherAgent(lookup), "Weather?"))();
+  await settle();
+
+  const tool = named("execute_tool get_weather");
+  expect(parentOf(named("lookup"))).toBe(tool.spanContext().spanId);
+  expect(parentOf(named("fetch_forecast"))).toBe(
+    named("lookup").spanContext().spanId,
+  );
+});
+
 test("never throws into the SDK, even before Tracer.init", async () => {
   cleanup();
   fakeOpenAI([reply]);

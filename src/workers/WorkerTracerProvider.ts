@@ -13,7 +13,11 @@ import { AsyncLocalStorage } from "async_hooks";
 import type { Instrumentation } from "@opentelemetry/instrumentation";
 import { Logger } from "../utils/logger";
 import { noOpTracer } from "../trace/NoOpTracer";
-import { setTraceRuntime, type TraceRuntimeTracer } from "../trace/runtime";
+import {
+  refineCurrentContext,
+  setTraceRuntime,
+  type TraceRuntimeTracer,
+} from "../trace/runtime";
 
 const TRACER_NAME = "judgeval";
 
@@ -122,7 +126,9 @@ export class WorkerTracerProvider implements TracerProvider {
   }
 
   getCurrentContext(): Context {
-    return _contextStorage.getStore()?.ctx ?? ROOT_CONTEXT;
+    return refineCurrentContext(
+      _contextStorage.getStore()?.ctx ?? ROOT_CONTEXT,
+    );
   }
 
   setSpan(ctx: Context, span: Span): Context {

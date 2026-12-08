@@ -140,3 +140,20 @@ export function setTraceRuntime(nextRuntime: TraceRuntime): void {
 export function getTraceRuntime(): TraceRuntime {
   return runtime ?? noOpRuntime;
 }
+
+let refine: (ctx: Context) => Context = (ctx) => ctx;
+
+/**
+ * Let an integration whose SDK tracks its own current span (such as
+ * `@openai/agents`) swap the current context for that span's. Providers pass
+ * every current-context lookup through {@link refineCurrentContext}.
+ */
+export function setCurrentContextRefiner(
+  refiner: (ctx: Context) => Context,
+): void {
+  refine = refiner;
+}
+
+export function refineCurrentContext(ctx: Context): Context {
+  return refine(ctx);
+}
