@@ -97,7 +97,6 @@ export function normalizeJudgeVersions(
  *  pass condition to each row (its outcome is stored as every scorer's success). */
 export function buildResults(
   items: Record<string, unknown>[],
-  agentTraces: Record<string, string>,
   passConditionFn?: PassConditionFn,
 ): OfflineExampleResult[] {
   const results: OfflineExampleResult[] = [];
@@ -131,12 +130,7 @@ export function buildResults(
       for (const scorer of scorers) scorer.success = passed;
     }
 
-    results.push({
-      exampleId,
-      data,
-      scorers,
-      agentOfflineTraceId: agentTraces[exampleId],
-    });
+    results.push({ exampleId, data, scorers });
   }
   return results;
 }
@@ -161,16 +155,11 @@ export function assertAllPassed(outcome: OfflineTestResult): void {
 }
 
 /** Print a header for a starting run. */
-export function displayStart(
-  configName: string,
-  projectName: string,
-  exampleCount: number,
-): void {
+export function displayStart(configName: string, projectName: string): void {
   console.log();
   console.log(pc.bold(pc.cyan("Starting Offline Test")));
   console.log(`${pc.dim("Config:")} ${configName}`);
   console.log(`${pc.dim("Project:")} ${projectName}`);
-  console.log(`${pc.dim("Examples:")} ${exampleCount}`);
   console.log();
 }
 
