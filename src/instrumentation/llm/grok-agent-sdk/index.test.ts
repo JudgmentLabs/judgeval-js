@@ -407,3 +407,28 @@ test("never throws into the agent server", () => {
     handle({ type: "turn.started" } as unknown as GrokSessionEvent),
   ).not.toThrow();
 });
+
+test("accepts the SDK's hook handler type", () => {
+  // The SDK's events carry data shapes the handler doesn't read, declared as
+  // interfaces without index signatures. `bun run check` fails if they no
+  // longer fit.
+  interface StartedData {
+    channelId: string;
+  }
+  interface Envelope {
+    index: number;
+    sessionId: string;
+    turnId?: string;
+    at: string;
+  }
+  type SdkEvent = Envelope &
+    (
+      | { type: "session.started"; data: StartedData }
+      | { type: "turn.completed"; data: { result?: string } }
+    );
+  const handler: (
+    event: SdkEvent,
+    ctx: { agent: { name: string } },
+  ) => unknown = traceGrokAgent();
+  expect(handler).toBeFunction();
+});
