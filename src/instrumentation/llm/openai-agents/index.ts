@@ -64,6 +64,8 @@ interface AgentsSpan {
   startedAt: string | null;
   endedAt: string | null;
   error: { message: string; data?: { error?: unknown } } | null;
+  /** The span that was current before this one, in the SDK's span stack. */
+  previousSpan?: AgentsSpan;
 }
 
 /** The `TracingProcessor` interface of `@openai/agents`. */
@@ -425,15 +427,31 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
     endWithIO(root);
   };
 
+  /**
+   * The span's parent, opening it first if its start callback hasn't arrived
+   * yet, as when a context lookup opens a span inside a not-yet-open tool.
+   */
+  function parentOf(agentsSpan: AgentsSpan): Open | undefined {
+    const { parentId } = agentsSpan;
+    if (!parentId) return undefined;
+    const open = spans.get(parentId);
+    if (open) return open;
+    let ancestor = agentsSpan.previousSpan;
+    while (ancestor && ancestor.spanId !== parentId) {
+      ancestor = ancestor.previousSpan;
+    }
+    return ancestor && !ancestor.endedAt ? openSpan(ancestor) : undefined;
+  }
+
   function openSpan(agentsSpan: AgentsSpan): Open {
+    const wasOpening = opening;
     opening = true;
     try {
       // The processor may have been added after the trace started.
       const root =
         roots.get(agentsSpan.traceId) ??
         startRoot(agentsSpan.traceId, "Agent workflow", null);
-      const parent =
-        (agentsSpan.parentId && spans.get(agentsSpan.parentId)) || undefined;
+      const parent = parentOf(agentsSpan);
       // Inside its parent (a tool's `execute`, say), the live context also
       // has what the app set since, such as `Tracer.setSessionId`.
       const live = getTraceRuntime().getCurrentContext();
@@ -451,7 +469,7 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
       spans.set(agentsSpan.spanId, open);
       return open;
     } finally {
-      opening = false;
+      opening = wasOpening;
     }
   }
 

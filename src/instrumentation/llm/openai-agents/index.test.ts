@@ -350,22 +350,32 @@ test("tool spans still nest after another processor is created", async () => {
   );
 });
 
-test("tool spans nest even when a slower processor delays the span start", async () => {
-  fakeOpenAI([callWeather, reply]);
+/**
+ * Register a processor ahead of Judgment's that holds the start callbacks of
+ * these span types until `release` is called and its promise awaited.
+ */
+function holdStarts(types: string[]) {
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   const slow = {
-    ...judgmentTracingProcessor(),
     onTraceStart: () => Promise.resolve(),
     onTraceEnd: () => Promise.resolve(),
     onSpanEnd: () => Promise.resolve(),
-    // Holds the tool's start until the tool has run.
     onSpanStart: (span: { spanData: { type: string } }) =>
-      span.spanData.type === "function" ? held : Promise.resolve(),
+      types.includes(span.spanData.type) ? held : Promise.resolve(),
     shutdown: () => Promise.resolve(),
     forceFlush: () => Promise.resolve(),
   };
   setTraceProcessors([slow as never, judgmentTracingProcessor()]);
+  return () => {
+    release();
+    return held;
+  };
+}
+
+test("tool spans nest even when a slower processor delays the span start", async () => {
+  fakeOpenAI([callWeather, reply]);
+  const release = holdStarts(["function"]);
   const started: string[] = [];
   const onStart = processor.onStart.bind(processor);
   processor.onStart = (span, ctx) => {
@@ -378,8 +388,7 @@ test("tool spans nest even when a slower processor delays the span start", async
   await run(weatherAgent(lookup), "Weather?");
   await settle();
   // The tool's start arrives only after the tool and the trace have ended.
-  release();
-  await held;
+  await release();
   await settle();
 
   expect(parentOf(named("lookup"))).toBe(
@@ -414,6 +423,28 @@ test("an SDK span opened inside a tool keeps the tool's session ID", async () =>
   expect(attr(named("fetch_forecast"), AttributeKeys.JUDGMENT_SESSION_ID)).toBe(
     "tool-session",
   );
+});
+
+test("a span opened inside a tool whose start is delayed nests under the tool", async () => {
+  fakeOpenAI([callWeather, reply]);
+  const release = holdStarts(["function", "custom"]);
+  const fetchForecast = BaseTracer.observe(() => Promise.resolve("sunny"), {
+    spanName: "fetch_forecast",
+  });
+  await run(
+    weatherAgent(() =>
+      withCustomSpan(fetchForecast, { data: { name: "forecast" } }),
+    ),
+    "Weather?",
+  );
+  await release();
+  await settle();
+
+  const custom = named("custom forecast");
+  expect(parentOf(custom)).toBe(
+    named("execute_tool get_weather").spanContext().spanId,
+  );
+  expect(parentOf(named("fetch_forecast"))).toBe(custom.spanContext().spanId);
 });
 
 test("never throws into the SDK, even before Tracer.init", async () => {
