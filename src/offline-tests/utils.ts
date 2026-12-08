@@ -97,7 +97,6 @@ export function normalizeJudgeVersions(
  *  pass condition to each row (its outcome is stored as every scorer's success). */
 export function buildResults(
   items: Record<string, unknown>[],
-  agentTraces: Record<string, string>,
   passConditionFn?: PassConditionFn,
 ): OfflineExampleResult[] {
   const results: OfflineExampleResult[] = [];
@@ -131,12 +130,7 @@ export function buildResults(
       for (const scorer of scorers) scorer.success = passed;
     }
 
-    results.push({
-      exampleId,
-      data,
-      scorers,
-      agentOfflineTraceId: agentTraces[exampleId],
-    });
+    results.push({ exampleId, data, scorers });
   }
   return results;
 }

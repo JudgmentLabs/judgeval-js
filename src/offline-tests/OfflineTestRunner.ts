@@ -5,15 +5,8 @@ import type {
   PreparedTestRunResponse,
 } from "../internal/api/models";
 import { Logger } from "../utils/logger";
-import { Example } from "../data/Example";
-import { Tracer } from "../trace/Tracer";
-import { OfflineTracer } from "../trace/OfflineTracer";
-import { JudgmentTracerProvider } from "../trace/JudgmentTracerProvider";
-import { OFFLINE_EXAMPLE_ID_KEY } from "../trace/processors/OfflineJudgmentSpanProcessor";
 import { sleep } from "../utils/sleep";
-import { pLimit } from "../utils/p-limit";
 import {
-  type AgentFunction,
   type JudgeVersionPin,
   type OfflineExampleResult,
   type OfflineTestResult,
@@ -33,21 +26,12 @@ import {
 } from "./utils";
 
 const TERMINAL_STATUSES = new Set(["completed", "error", "cancelled"]);
-const EXAMPLES_PAGE_SIZE = 100;
 const ITEMS_PAGE_SIZE = 200;
 const POLL_INTERVAL_MS = 2000;
 const MAX_PAGES = 10_000;
 
-interface ExampleRow {
-  exampleId: string;
-  data: Record<string, unknown>;
-  offlineTraceId: string | null;
-  createdAt: string | null;
-}
-
 /** Options accepted by {@link OfflineTestRunner.run}. */
 export interface OfflineRunOptions {
-  agentFunction?: AgentFunction;
   judgeVersions?: JudgeVersionPin[];
   datasetVersion?: number | string;
   passConditionFn?: PassConditionFn;
@@ -55,18 +39,12 @@ export interface OfflineRunOptions {
   timeoutSeconds?: number;
   /** Optional display name for the run; server auto-names it when omitted. */
   runName?: string;
-  /**
-   * Maximum number of examples the agent runs over at a time. Defaults to 1
-   * (sequential, in dataset order). Only affects the agent execution loop;
-   * judge scoring happens server-side and is unaffected.
-   */
-  concurrency?: number;
 }
 
 /**
  * Executes the offline-test lifecycle for a test config: resolve the dataset
- * version, optionally run the agent to produce offline traces, create the test
- * run, wait for terminal status, fetch results, evaluate the pass condition,
+ * version, create the test run (its judges score each example's existing
+ * trace), wait for terminal status, fetch results, evaluate the pass condition,
  * and report successes.
  */
 export class OfflineTestRunner {
@@ -124,70 +102,11 @@ export class OfflineTestRunner {
     );
   }
 
-  async fetchExamples(
-    testConfig: TestConfig,
-    versionNumber: number,
-  ): Promise<ExampleRow[]> {
-    const examples: ExampleRow[] = [];
-    let cursorCreatedAt: string | undefined;
-    let cursorExampleId: string | undefined;
-    let pageCount = 0;
-
-    for (;;) {
-      if (pageCount >= MAX_PAGES) {
-        throw new Error(
-          `fetchExamples exceeded ${MAX_PAGES} pages for dataset of test config '${testConfig.name}'`,
-        );
-      }
-      const page =
-        await this._client.getV1projectsDatasetsByDatasetIdentifierPage(
-          this._projectId,
-          testConfig.datasetId,
-          versionNumber,
-          EXAMPLES_PAGE_SIZE,
-          cursorCreatedAt,
-          cursorExampleId,
-        );
-      pageCount += 1;
-
-      for (const entry of asArray(page.entries)) {
-        const example = asRecord(asRecord(entry).example);
-        let data = example.data;
-        if (typeof data === "string") {
-          try {
-            data = JSON.parse(data);
-          } catch {
-            data = {};
-          }
-        }
-        examples.push({
-          exampleId: asString(example.example_id),
-          data: asRecord(data),
-          offlineTraceId:
-            typeof example.offline_trace_id === "string"
-              ? example.offline_trace_id
-              : null,
-          createdAt:
-            typeof example.created_at === "string" ? example.created_at : null,
-        });
-      }
-
-      const metadata = asRecord(page.metadata);
-      const nextCursor = asRecord(metadata.nextCursor);
-      if (!metadata.hasMore || Object.keys(nextCursor).length === 0) break;
-      cursorCreatedAt = asString(nextCursor.created_at);
-      cursorExampleId = asString(nextCursor.example_id);
-    }
-
-    return examples;
-  }
-
   createTestRun(
     testConfig: TestConfig,
     options: {
       datasetVersion?: number | string;
       judgeVersions?: JudgeVersionPin[];
-      agentTraces?: Record<string, string>;
       source?: CreateTestRunRequest["source"];
       name?: string;
     } = {},
@@ -210,89 +129,7 @@ export class OfflineTestRunner {
         normalized as CreateTestRunRequest["judge_versions"];
     }
 
-    const agentTraces = options.agentTraces ?? {};
-    if (Object.keys(agentTraces).length > 0) {
-      payload.agent_traces = Object.entries(agentTraces).map(
-        ([exampleId, traceId]) => ({
-          example_id: exampleId,
-          agent_offline_trace_id: traceId,
-        }),
-      );
-    }
-
     return this._client.postV1projectsTestRuns(this._projectId, payload);
-  }
-
-  /**
-   * Run the agent once per dataset example, producing one offline trace each.
-   *
-   * Up to `concurrency` examples run at a time; the default of 1 runs them
-   * sequentially in dataset order. Each example id rides on the OTel context,
-   * so the offline span processor can pair it with the root span it starts
-   * regardless of completion order.
-   */
-  async runAgent(
-    agentFunction: AgentFunction,
-    examples: ExampleRow[],
-    concurrency = 1,
-  ): Promise<Record<string, string>> {
-    if (!Number.isInteger(concurrency) || concurrency < 1) {
-      throw new Error(
-        `concurrency must be an integer >= 1, got ${concurrency}`,
-      );
-    }
-
-    const provider = JudgmentTracerProvider.getInstance();
-    // Restore whatever tracer was active before we swap in the offline tracer,
-    // so an agent run doesn't leave the offline tracer globally active.
-    const previousTracer = provider.getActiveTracer();
-    const offlineTracer = await OfflineTracer.create({
-      projectName: this._projectName,
-      apiKey: this._client.getApiKey(),
-      organizationId: this._client.getOrganizationId(),
-      apiUrl: this._client.getBaseUrl(),
-      dataset: [] as Example[],
-      setActive: true,
-    });
-    const processor = offlineTracer.getSpanProcessor();
-
-    try {
-      if (provider.getActiveTracer() !== offlineTracer) {
-        throw new Error(
-          "Offline tracer could not be activated because another tracer has a recording root span; " +
-            "agent traces cannot be attributed to this test run. " +
-            "Run offline tests outside of any active observed span.",
-        );
-      }
-
-      const wrapped = Tracer.observe(agentFunction, { spanType: "agent" });
-      const limit = pLimit(concurrency);
-      await Promise.all(
-        examples.map((example) =>
-          limit(async () => {
-            // The processor pairs the root span it starts under this context
-            // with the example id.
-            const ctx = provider
-              .getCurrentContext()
-              .setValue(OFFLINE_EXAMPLE_ID_KEY, example.exampleId);
-            try {
-              await provider.withContext(ctx, () => wrapped(example.data));
-            } catch (error) {
-              Logger.error(
-                `Agent entrypoint raised for example ${example.exampleId}: ${String(error)}`,
-              );
-            }
-          }),
-        ),
-      );
-    } finally {
-      provider.restoreActive(previousTracer);
-      provider.deregister(offlineTracer);
-      // shutdown() flushes pending spans before tearing down the exporter.
-      await offlineTracer._tracerProvider.shutdown();
-    }
-
-    return Object.fromEntries(processor.exampleTraceIds);
   }
 
   async waitForCompletion(
@@ -366,9 +203,9 @@ export class OfflineTestRunner {
       judgeId: string,
       major: number,
       minor: number,
-    ): string => `${exampleId} ${judgeId} ${major} ${minor}`;
+    ): string => `${exampleId}\0${judgeId}\0${major}\0${minor}`;
     const nameKey = (exampleId: string, judgeName: string): string =>
-      `${exampleId} ${judgeName}`;
+      `${exampleId}\0${judgeName}`;
 
     for (const rawRef of asArray(prepared.evaluation_runs)) {
       const ref = asRecord(rawRef);
@@ -438,25 +275,26 @@ export class OfflineTestRunner {
     testConfig: TestConfig,
     options: OfflineRunOptions = {},
   ): Promise<OfflineTestResult> {
+    // Removed options: plain-JS or untyped callers could still pass them, and
+    // the run would silently score stored traces instead of their agent.
+    if ("agentFunction" in options || "concurrency" in options) {
+      throw new Error(
+        "offlineTests.run no longer accepts agentFunction or concurrency. " +
+          "Use judgeval.testSuites and judgeval.testRuns to test an agent.",
+      );
+    }
     const {
-      agentFunction,
       judgeVersions,
       datasetVersion,
       passConditionFn,
       assertTest = false,
       timeoutSeconds = 600,
       runName,
-      concurrency = 1,
     } = options;
 
     if (assertTest && !passConditionFn) {
       throw new Error(
         "assertTest=true requires a passConditionFn to decide whether each row passes.",
-      );
-    }
-    if (!Number.isInteger(concurrency) || concurrency < 1) {
-      throw new Error(
-        `concurrency must be an integer >= 1, got ${concurrency}`,
       );
     }
 
@@ -465,40 +303,30 @@ export class OfflineTestRunner {
       datasetVersion,
     );
     const versionNumber = Number(version.version_number ?? 0);
-    const examples = await this.fetchExamples(testConfig, versionNumber);
-    displayStart(testConfig.name, this._projectName, examples.length);
-    Logger.info(
-      `Dataset version ${versionNumber}: ${examples.length} example(s)`,
-    );
+    const exampleCount = Number(version.item_count ?? 0);
+    displayStart(testConfig.name, this._projectName, exampleCount);
+    Logger.info(`Dataset version ${versionNumber}: ${exampleCount} example(s)`);
 
-    // Pin the run to the exact version the examples were fetched from.
+    // Pin the run to the exact version that was resolved.
     const pinnedVersion =
       typeof datasetVersion === "string" ? datasetVersion : versionNumber;
-
-    let agentTraces: Record<string, string> = {};
-    if (agentFunction && examples.length > 0) {
-      agentTraces = await this.runAgent(agentFunction, examples, concurrency);
-    }
 
     const prepared = await this.createTestRun(testConfig, {
       datasetVersion: pinnedVersion,
       judgeVersions,
-      agentTraces,
       name: runName,
     });
     const testRun = asRecord(prepared.test_run);
     const testRunId = asString(testRun.id);
     let uiResultsUrl = asString(prepared.ui_results_url);
-    Logger.info(
-      `Created test run ${testRunId} over ${examples.length} examples`,
-    );
+    Logger.info(`Created test run ${testRunId} over ${exampleCount} examples`);
 
     const status = await this.waitForCompletion(testRunId, timeoutSeconds);
 
     const { items, uiResultsUrl: itemsUrl } = await this.fetchItems(testRunId);
     if (itemsUrl) uiResultsUrl = itemsUrl;
 
-    const results = buildResults(items, agentTraces, passConditionFn);
+    const results = buildResults(items, passConditionFn);
     if (passConditionFn) {
       await this.reportSuccess(testRunId, prepared, items, results);
     }
@@ -510,7 +338,6 @@ export class OfflineTestRunner {
       status,
       uiResultsUrl: uiResultsUrl || undefined,
       results,
-      agentOfflineTraceIds: agentTraces,
       passed: computePassed(results),
     };
 

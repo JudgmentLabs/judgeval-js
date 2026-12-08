@@ -1,6 +1,6 @@
 /**
  * Types for the offline-tests SDK surface: TestConfig, OfflineTestResult,
- * JudgeVersionPin, AgentFunction, PassConditionFn.
+ * JudgeVersionPin, PassConditionFn.
  */
 
 /**
@@ -75,8 +75,6 @@ export interface OfflineExampleResult {
   exampleId: string;
   data: Record<string, unknown>;
   scorers: OfflineScorerData[];
-  /** The offline trace produced by the agent entrypoint (agent testing only). */
-  agentOfflineTraceId?: string;
 }
 
 /** The outcome of an offline test run, returned by `client.offlineTests.run()`. */
@@ -89,21 +87,9 @@ export interface OfflineTestResult {
   uiResultsUrl?: string;
   /** One entry per dataset example, with per-judge scorer rows. */
   results: OfflineExampleResult[];
-  /** Mapping of example id to the agent's offline trace (agent testing only). */
-  agentOfflineTraceIds: Record<string, string>;
   /** Whether every row passed its pass condition; `null` when none was evaluated. */
   passed: boolean | null;
 }
-
-/**
- * An agent entrypoint. Called once per dataset example with the example's data
- * fields as a single object — read the fields you need (e.g. `fields.input`).
- * Each call is wrapped in an `OfflineTracer` and its offline trace is
- * attributed to the result row.
- */
-export type AgentFunction = (
-  fields: Record<string, unknown>,
-) => unknown | Promise<unknown>;
 
 /**
  * A pass-condition callback evaluated per example row; its boolean outcome is
