@@ -52,7 +52,7 @@ Run test suites against the agent in this folder.
 
 Exit codes: 1 if a test case fails, 2 if the command could not do its job.
 Also: judgeval version
-      judgeval keys claim CODE [--env-file .env]   Write the ingest API key a claim code reserved to an env file`;
+      judgeval keys claim CODE [--env-file .env]   Write the API key a claim code reserved to an env file`;
 
 /** A mistake in how the command was called; shown with exit code 2. */
 class UsageError extends Error {}
@@ -339,9 +339,22 @@ function setEnvVars(file: string, vars: Record<string, string>) {
 }
 
 /**
+ * By the claim code's prefix: the route that redeems it, and the variable its
+ * key belongs in. An ingest key goes to the tracer, a personal key to the SDK.
+ */
+const CLAIMS = new Map([
+  [
+    "jkc_",
+    { route: "/v1/ingest-api-keys/claim", variable: "JUDGMENT_INGEST_KEY" },
+  ],
+  ["jpc_", { route: "/v1/api-keys/claim", variable: "JUDGMENT_API_KEY" }],
+]);
+
+/**
  * `judgeval keys claim CODE`: swap a claim code from the create_ingest_api_key
- * tool for an ingest API key, and write it to an env file. Prints only the
- * variable names, so the key never reaches a terminal or a coding agent.
+ * or create_personal_api_key tool for the key it reserved, and write it to an
+ * env file. Prints only the variable names, so the key never reaches a terminal
+ * or a coding agent.
  */
 async function keys(argv: string[]): Promise<number> {
   const { values, positionals } = util.parseArgs({
@@ -352,6 +365,12 @@ async function keys(argv: string[]): Promise<number> {
   const [action, code] = positionals;
   if (action !== "claim" || !code) {
     throw new UsageError("Usage: judgeval keys claim CODE [--env-file .env]");
+  }
+  const claim = CLAIMS.get(code.slice(0, 4));
+  if (!claim) {
+    throw new UsageError(
+      "Not a claim code this version knows. Upgrade judgeval.",
+    );
   }
   const file = values["env-file"] ?? ".env";
   if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
@@ -371,14 +390,11 @@ async function keys(argv: string[]): Promise<number> {
   }
   // Before redeeming, so a file that cannot be written does not spend the code.
   appendFileSync(file, "", { mode: 0o600 });
-  const response = await fetch(
-    new URL("/v1/ingest-api-keys/claim", JUDGMENT_API_URL),
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code }),
-    },
-  );
+  const response = await fetch(new URL(claim.route, JUDGMENT_API_URL), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
   if (!response.ok) {
     throw new UsageError(`${response.status} ${await response.text()}`);
   }
@@ -388,11 +404,11 @@ async function keys(argv: string[]): Promise<number> {
     api_key: string;
   };
   setEnvVars(file, {
-    JUDGMENT_INGEST_KEY: key.api_key,
+    [claim.variable]: key.api_key,
     JUDGMENT_ORG_ID: key.organization_id,
   });
   console.log(
-    `Wrote JUDGMENT_INGEST_KEY and JUDGMENT_ORG_ID for key '${key.name}' to ${file}.`,
+    `Wrote ${claim.variable} and JUDGMENT_ORG_ID for key '${key.name}' to ${file}.`,
   );
   return 0;
 }

@@ -105,3 +105,50 @@ describe("judgeval keys claim refuses", () => {
     error.mockRestore();
   });
 });
+
+describe("judgeval keys claim with other codes", () => {
+  test("a personal code goes to its own route and variable", async () => {
+    const fetch = stubClaim();
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const file = join(mkdtempSync(join(tmpdir(), "keys-")), ".env");
+    writeFileSync(file, "JUDGMENT_INGEST_KEY=jli_kept\n");
+
+    const code = await runCli([
+      "keys",
+      "claim",
+      "jpc_code",
+      "--env-file",
+      file,
+    ]);
+
+    expect({
+      code,
+      url: String(fetch.mock.calls[0][0]),
+      env: readFileSync(file, "utf8"),
+    }).toEqual({
+      code: 0,
+      url: expect.stringMatching(/\/v1\/api-keys\/claim$/),
+      env: "JUDGMENT_INGEST_KEY=jli_kept\nJUDGMENT_API_KEY=jli_secret\nJUDGMENT_ORG_ID=org-1\n",
+    });
+    fetch.mockRestore();
+    log.mockRestore();
+  });
+
+  test("a code it does not know is refused", async () => {
+    const fetch = stubClaim();
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const file = join(mkdtempSync(join(tmpdir(), "keys-")), ".env");
+
+    const code = await runCli([
+      "keys",
+      "claim",
+      "xyz_code",
+      "--env-file",
+      file,
+    ]);
+
+    expect([code, fetch.mock.calls.length]).toEqual([2, 0]);
+    fetch.mockRestore();
+    error.mockRestore();
+  });
+});
