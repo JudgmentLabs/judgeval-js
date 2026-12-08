@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { v7 as uuidv7 } from "uuid";
 import { getTraceRuntime } from "../../trace/runtime";
 import { Logger } from "../../utils/logger";
 import { VERSION } from "../../version";
@@ -25,7 +26,6 @@ import {
   isAgentArgument,
   canExtendSchema,
   declaredArguments,
-  mintConversationId,
   readReportedArguments,
   withAgentArguments,
   withConversationIdPrompt,
@@ -785,7 +785,7 @@ function prepareCall(
     options.injectConversationId !== false &&
     !declared.has(argumentNames(names)[2]) &&
     logicalSessionId === undefined
-      ? mintConversationId()
+      ? uuidv7()
       : undefined;
   const carried = readClientIdentity(headers["mcp-session-id"]);
   const handshake = handshakes.get(protocol);

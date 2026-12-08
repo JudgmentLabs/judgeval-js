@@ -1,7 +1,7 @@
 import { JUDGMENT_LOG_LEVEL } from "../env";
 
 /**
- * SDK logger with configurable levels and color output.
+ * SDK logger with configurable levels.
  *
  * Log level is controlled by the `JUDGMENT_LOG_LEVEL` environment variable.
  * Defaults to "warn". Supported levels: "debug", "info", "warning", "error", "critical".
@@ -15,11 +15,6 @@ import { JUDGMENT_LOG_LEVEL } from "../env";
  * ```
  */
 export class Logger {
-  private static readonly RESET = "\x1b[0m";
-  private static readonly RED = "\x1b[31m";
-  private static readonly YELLOW = "\x1b[33m";
-  private static readonly GRAY = "\x1b[90m";
-
   public static Level = {
     DEBUG: 0,
     INFO: 1,
@@ -31,13 +26,9 @@ export class Logger {
   private static initialized = false;
   private static levelSetManually = false;
   private static currentLevel: number = Logger.Level.WARNING;
-  private static useColor = true;
 
   private static initialize(): void {
     if (!Logger.initialized) {
-      const noColor = globalThis.process?.env?.JUDGMENT_NO_COLOR;
-      Logger.useColor = !noColor && Boolean(globalThis.process?.stderr?.isTTY);
-
       if (!Logger.levelSetManually) {
         const logLevel = JUDGMENT_LOG_LEVEL.toLowerCase();
         if (logLevel) {
@@ -63,11 +54,6 @@ export class Logger {
     Logger.levelSetManually = true;
   }
 
-  /** Enable or disable colored output. */
-  public static setUseColor(useColor: boolean): void {
-    Logger.useColor = useColor;
-  }
-
   private static log(level: number, message: string): void {
     Logger.initialize();
 
@@ -83,17 +69,7 @@ export class Logger {
       Object.keys(Logger.Level).find(
         (key) => Logger.Level[key as keyof typeof Logger.Level] === level,
       ) ?? "UNKNOWN";
-    let formattedMessage = `${timestamp} - judgeval - ${levelName} - ${message}`;
-
-    if (Logger.useColor) {
-      const color =
-        level === Logger.Level.DEBUG || level === Logger.Level.INFO
-          ? Logger.GRAY
-          : level === Logger.Level.WARNING
-            ? Logger.YELLOW
-            : Logger.RED;
-      formattedMessage = `${color}${formattedMessage}${Logger.RESET}`;
-    }
+    const formattedMessage = `${timestamp} - judgeval - ${levelName} - ${message}`;
 
     // stdout belongs to the MCP stdio protocol, including when export fails.
     console.error(formattedMessage);

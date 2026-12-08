@@ -67,7 +67,6 @@
     "@opentelemetry/sdk-trace-web": "^2.11.0",
     "js-base64": "^3.9.8",
     "openapi-fetch": "^0.17.0",
-    "picocolors": "^1.1.1",
     "uuid": "^14.0.3"
   },
   "peerDependencies": {

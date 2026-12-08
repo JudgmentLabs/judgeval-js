@@ -1,5 +1,3 @@
-import { v7 as uuidv7 } from "uuid";
-
 const INTENT_ARGUMENT = "intent";
 const MODEL_ARGUMENT = "llm_model";
 const CONVERSATION_ARGUMENT = "conversation_id";
@@ -89,11 +87,6 @@ export interface ReportedArguments {
 interface ListedTool {
   readonly name?: string;
   readonly inputSchema?: Readonly<Record<string, unknown>>;
-}
-
-/** Mints an RFC 9562 UUIDv7, the only shape accepted when an agent echoes one. */
-export function mintConversationId(now = Date.now()): string {
-  return uuidv7({ msecs: now });
 }
 
 /** Reads injected arguments and explicitly opted-in business arguments. */
