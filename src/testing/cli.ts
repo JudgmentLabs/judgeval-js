@@ -368,9 +368,7 @@ async function keys(argv: string[]): Promise<number> {
   }
   const claim = CLAIMS.get(code.slice(0, 4));
   if (!claim) {
-    throw new UsageError(
-      "Not a claim code this version knows. Upgrade judgeval.",
-    );
+    throw new UsageError("Not a claim code. One starts with jkc_ or jpc_.");
   }
   const file = values["env-file"] ?? ".env";
   if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
