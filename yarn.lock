@@ -3,61 +3,7 @@
 # bun ./bun.lockb --hash: 0000000000000000-0000000000000000-0000000000000000-0000000000000000
 
 
-"@anthropic-ai/claude-agent-sdk@^0.3.295":
-  version "0.3.295"
-  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.295.tgz"
-  integrity sha512-GaLZbMAqyT4ZCtDQYq2p26bjpqqRfoobVxCK+Ao283I12sGyw2ttMvjdCXclS9VKhs+/IIu8/AtjqyrX73FZ/g==
-  optionalDependencies:
-    "@anthropic-ai/claude-agent-sdk-linux-x64" "0.3.295"
-    "@anthropic-ai/claude-agent-sdk-win32-x64" "0.3.295"
-    "@anthropic-ai/claude-agent-sdk-darwin-x64" "0.3.295"
-    "@anthropic-ai/claude-agent-sdk-linux-arm64" "0.3.295"
-    "@anthropic-ai/claude-agent-sdk-win32-arm64" "0.3.295"
-    "@anthropic-ai/claude-agent-sdk-darwin-arm64" "0.3.295"
-    "@anthropic-ai/claude-agent-sdk-linux-x64-musl" "0.3.295"
-    "@anthropic-ai/claude-agent-sdk-linux-arm64-musl" "0.3.295"
-
-"@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.295":
-  version "0.3.295"
-  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.295.tgz"
-  integrity sha512-bwfF0yZrrPhl8SwAqvoB82AuRk1TTP0eEp4x+M4teyKJZTdDKnAvilAnK1T94oaji7eGL18oORMgVtU8lwiwCw==
-
-"@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.295":
-  version "0.3.295"
-  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.295.tgz"
-  integrity sha512-FS2uQoF/U4KKAAQYUbtCw2/D/mye/eVM8YZWicRgm5Ts0lqhtU3eFmwgfWiZHwBMKkJBZ3ax8CGOqh7elLloDg==
-
-"@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.295":
-  version "0.3.295"
-  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.295.tgz"
-  integrity sha512-DeFa0ZgbmI9ohRDXLbWIfGNi6LLXTFeY/NvjjDd4h8kEkY08JHSylrUmDCIWx0abPwzi7Rg2Gnt8Rg8FL9XiPw==
-
-"@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.295":
-  version "0.3.295"
-  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64-musl/-/claude-agent-sdk-linux-arm64-musl-0.3.295.tgz"
-  integrity sha512-ti18RnLMCUyRCp7TxqFofWVBrcByOjK5sMUPjpIqEUkFYo7tho+Ts/DIiI9YFeCWWgfx2oDCKTKTGkRupMGrGg==
-
-"@anthropic-ai/claude-agent-sdk-linux-x64@0.3.295":
-  version "0.3.295"
-  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.295.tgz"
-  integrity sha512-4o+9rmdRfEXqEUBxVsYqW9RTL2KXDQTub9hgif/E28KQy5ggUpQQp7KJrJnruV7EL1iUU9xsAYXGE1nixILLHg==
-
-"@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.295":
-  version "0.3.295"
-  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64-musl/-/claude-agent-sdk-linux-x64-musl-0.3.295.tgz"
-  integrity sha512-iyw/R4MFqpLky65Xw594WcreXuZfqxSf6wRg/z9B8EBsQXc1rzmEp5CJ5fdj5NVjY0mnYO7nvXbONg0E4UKXMQ==
-
-"@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.295":
-  version "0.3.295"
-  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.295.tgz"
-  integrity sha512-6RGDEFcF/MUZoTnfGdIZeedg1qnkmO8hoZP71dn1yhDfpHn9OqzFqms2yd57Q0KeaP3LMFlk8y7X3NDi+6T2JA==
-
-"@anthropic-ai/claude-agent-sdk-win32-x64@0.3.295":
-  version "0.3.295"
-  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.295.tgz"
-  integrity sha512-q89KVk1rDpKmeiQu4MoiIAB8bzo778gKlZ4+Z8GxhuclGvSYI3Q6zjth18fEOy+FWvjfT54GH58cjpbWigBEMw==
-
-"@anthropic-ai/sdk@>=0.129.0", "@anthropic-ai/sdk@>=0.93.0", "@anthropic-ai/sdk@^0.129.0":
+"@anthropic-ai/sdk@>=0.129.0", "@anthropic-ai/sdk@^0.129.0":
   version "0.129.0"
   resolved "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-0.129.0.tgz"
   integrity sha512-MH7LB20kNpGLUpPTe2OG5XvL/KhX8HUO9XyBaFjgFk6TLS4Xjt0VPIuMKywe7POKKPslX+QxSlVok9e+8kG5Nw==
@@ -85,14 +31,34 @@
   integrity sha512-Nq8OhGWiZIZGV6hLHoyAKLLcJihP/xFeBMGJoUrxTX2psI8dCifzLhZISFb+VWS3wFMRDmCGw5R+dOySCqPLhw==
 
 "@hono/node-server@^1.19.9 || ^2.0.5":
-  version "2.1.4"
-  resolved "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.4.tgz"
-  integrity sha512-2g1qeHl4BduwDn6L8nkAvDrPUWPMlkQ//a5NhP/zIyaXKMjZNRV+cG9Csu+BiJFf6+68pqzjf4Hi5sJGKHuS1g==
+  version "2.1.6"
+  resolved "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.6.tgz"
+  integrity sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==
 
-"@modelcontextprotocol/sdk@^1.29.0":
-  version "1.32.1"
-  resolved "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.1.tgz"
-  integrity sha512-2DdE+SJDtzLEEWzY1ZjY7Q+VcPhcV1KisD3zI4u0XZyktsjHum1mwbMI+JaulUBi2OZk+KJAi2uPXzxichPkdw==
+"@modelcontextprotocol/client@2.4.0":
+  version "2.4.0"
+  resolved "https://registry.npmjs.org/@modelcontextprotocol/client/-/client-2.4.0.tgz"
+  integrity sha512-LgrD2OphHuG12vfKFKz6SOnq7bKHQmhGJIAYdD+MZBn2npHEyry6uD8zvktodtl5CQM85MO0anUyD9JwmUmxww==
+  dependencies:
+    zod "^4.2.0"
+    jose "^6.1.3"
+    cross-spawn "^7.0.5"
+    eventsource "^3.0.2"
+    pkce-challenge "^5.0.0"
+    eventsource-parser "^3.0.8"
+    "@modelcontextprotocol/core" "2.4.0"
+
+"@modelcontextprotocol/core@2.4.0":
+  version "2.4.0"
+  resolved "https://registry.npmjs.org/@modelcontextprotocol/core/-/core-2.4.0.tgz"
+  integrity sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q==
+  dependencies:
+    zod "^4.2.0"
+
+"@modelcontextprotocol/sdk@1.32.2":
+  version "1.32.2"
+  resolved "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.2.tgz"
+  integrity sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==
   dependencies:
     ajv "^8.17.1"
     zod "^3.25 || ^4.0"
@@ -111,6 +77,14 @@
     eventsource-parser "^3.0.0"
     express-rate-limit "^8.2.1"
     zod-to-json-schema "^3.25.1"
+
+"@modelcontextprotocol/server@2.4.0":
+  version "2.4.0"
+  resolved "https://registry.npmjs.org/@modelcontextprotocol/server/-/server-2.4.0.tgz"
+  integrity sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==
+  dependencies:
+    zod "^4.2.0"
+    "@modelcontextprotocol/core" "2.4.0"
 
 "@opentelemetry/api@>=1.0.0 <1.10.0", "@opentelemetry/api@>=1.3.0 <1.10.0", "@opentelemetry/api@>=1.4.0 <1.10.0", "@opentelemetry/api@>=1.9.0 <1.10.0", "@opentelemetry/api@^1.3.0", "@opentelemetry/api@^1.9.0":
   version "1.9.1"
@@ -352,16 +326,16 @@
   integrity sha512-gAy93Ddo01Z3bHuVdPWfCwzgfaYgMdaZPcfL7JZ7hWJoK9V0lXDbigTWkhiPFAaLWzbOJ+kbUQG1+XwIm0KRGQ==
 
 "@redocly/openapi-core@^1.34.6":
-  version "1.34.19"
-  resolved "https://registry.npmjs.org/@redocly/openapi-core/-/openapi-core-1.34.19.tgz"
-  integrity sha512-o/0VgsBXgwcY1lyeqcVtSGdTQAPnVggo0fbFVPlxl5XVDKUcVH0OLRqt3CbkwByT5FU305E0iE0O7MzThjDblw==
+  version "1.34.21"
+  resolved "https://registry.npmjs.org/@redocly/openapi-core/-/openapi-core-1.34.21.tgz"
+  integrity sha512-yXMiBFYJbP5JOaxPzx2tJhK+v8h2Wu2uhad1Ro6GzVT8E3F4GcQ7sbLPJ9w4zvGjfxroD0bIh5B0pDtnLV/qUA==
   dependencies:
     "@redocly/ajv" "8.11.2"
     "@redocly/config" "0.22.0"
     colorette "1.4.0"
     https-proxy-agent "7.0.6"
     js-levenshtein "1.1.6"
-    js-yaml "4.3.1"
+    js-yaml "4.3.2"
     minimatch "5.1.9"
     pluralize "8.0.0"
     yaml-ast-parser "0.0.43"
@@ -440,25 +414,25 @@ balanced-match@^1.0.0:
   resolved "https://registry.npmjs.org/balanced-match/-/balanced-match-1.0.2.tgz"
   integrity sha512-3oSeUO0TMV67hN1AmbXsK4yaqU7tjiHlbxRDZOpH0KW9+CeX4bRAaX0Anxt0tx2MrpRpWwQaPwIlISEJhYU5Pw==
 
-body-parser@^2.2.1:
-  version "2.3.0"
-  resolved "https://registry.npmjs.org/body-parser/-/body-parser-2.3.0.tgz"
-  integrity sha512-2cGmJupaNgg+QUwVLAucDuWuoMZ6EX9iHDRswZ5lsNYEmwPaRknMPCLZz07yTzVq/83p4o/wzbDZbBrTvGGTIw==
+body-parser@^2.3.0:
+  version "2.4.0"
+  resolved "https://registry.npmjs.org/body-parser/-/body-parser-2.4.0.tgz"
+  integrity sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==
   dependencies:
-    qs "^6.15.2"
+    qs "^6.16.1"
     bytes "^3.1.2"
     debug "^4.4.3"
     type-is "^2.1.0"
     raw-body "^3.0.2"
-    iconv-lite "^0.7.2"
+    iconv-lite "^0.7.3"
     http-errors "^2.0.1"
     on-finished "^2.4.1"
-    content-type "^2.0.0"
+    content-type "^2.1.0"
 
 brace-expansion@^2.0.1:
-  version "2.1.4"
-  resolved "https://registry.npmjs.org/brace-expansion/-/brace-expansion-2.1.4.tgz"
-  integrity sha512-hGfVzPxthbf3+2yjg/RBs60cB0FhqBS/zvdV/4wn4/BmN0bNMMHPc4V/BbFieqf1TKAGGAHnY4eSjajCl0f2Xg==
+  version "2.1.7"
+  resolved "https://registry.npmjs.org/brace-expansion/-/brace-expansion-2.1.7.tgz"
+  integrity sha512-uZbew1NqdmPDTMJ8ah1y+b+9QEJrfkXFk3RcTQw3X0jW/xRUvFKsg1CfQdSYGdTbXZWExtU3J3ccxtnfw1Fi0g==
   dependencies:
     balanced-match "^1.0.0"
 
@@ -505,10 +479,10 @@ colorette@1.4.0:
   resolved "https://registry.npmjs.org/colorette/-/colorette-1.4.0.tgz"
   integrity sha512-Y2oEozpomLn7Q3HFP7dpww7AtMJplbM9lGZP6RDfHqmbeRjiwRg4n6VM6j4KLmRke85uWEI7JqF17f3pqdRA0g==
 
-content-disposition@^1.0.0:
-  version "1.1.0"
-  resolved "https://registry.npmjs.org/content-disposition/-/content-disposition-1.1.0.tgz"
-  integrity sha512-5jRCH9Z/+DRP7rkvY83B+yGIGX96OYdJmzngqnw2SBSxqCFPd0w2km3s5iawpGX8krnwSGmF0FW5Nhr0Hfai3g==
+content-disposition@^2.0.1:
+  version "2.0.1"
+  resolved "https://registry.npmjs.org/content-disposition/-/content-disposition-2.0.1.tgz"
+  integrity sha512-e+H0ZXHSWYrENhQzw1LPuP4oF5MzVKmDU6d3hxlvaPEYLLg62MxtQNPRx4SYSuYJSBUgnQIG4HIN2tEtNv7Dog==
 
 content-type@^1.0.5:
   version "1.0.5"
@@ -574,9 +548,9 @@ ee-first@1.1.1:
   integrity sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==
 
 encodeurl@^2.0.0:
-  version "2.0.0"
-  resolved "https://registry.npmjs.org/encodeurl/-/encodeurl-2.0.0.tgz"
-  integrity sha512-Q0n9HRi4m6JuGIV1eFlmvJB7ZEVxu93IrMyiMsGC0lrMJMWzRgx6WGquyfQgZVb31vhGgXnfmPNNXmxnOkRBrg==
+  version "2.0.1"
+  resolved "https://registry.npmjs.org/encodeurl/-/encodeurl-2.0.1.tgz"
+  integrity sha512-Ev/hIyePLZtpL98x562lvPtenrUfGr0lfaf44HFZ+hDEwso7ccV9QAZrEVLg0hxNAzygaAFxy2dYaAKKM0G06A==
 
 es-define-property@^1.0.1:
   version "1.0.1"
@@ -612,17 +586,17 @@ eventsource@^3.0.2:
   dependencies:
     eventsource-parser "^3.0.1"
 
-eventsource-parser@^3.0.0, eventsource-parser@^3.0.1:
+eventsource-parser@^3.0.0, eventsource-parser@^3.0.1, eventsource-parser@^3.0.8:
   version "3.1.1"
   resolved "https://registry.npmjs.org/eventsource-parser/-/eventsource-parser-3.1.1.tgz"
   integrity sha512-EKN1vKAMcZ8MlYMpaNuxN6R9yakzH6uajHcHVTqWJzvu5pWw9DyhbP35HH8MVBQ+dZjAfDxk+A8NiR9KWaXiyQ==
 
 "express@>= 4.11", express@^5.2.1:
-  version "5.2.1"
-  resolved "https://registry.npmjs.org/express/-/express-5.2.1.tgz"
-  integrity sha512-hIS4idWWai69NezIdRt2xFVofaF4j+6INOpJlVOLDO8zXGpUVEVzIYk12UUi2JzjEzWL3IOAxcTubgz9Po0yXw==
+  version "5.3.0"
+  resolved "https://registry.npmjs.org/express/-/express-5.3.0.tgz"
+  integrity sha512-qCqy1xSoaugxOD4IVHb1ZWdkvCF2W3aE2okKouWj8VwJ+ztskSiXoBnCSJqfKT+cVPJhuJqe9YLbY425+Zh00g==
   dependencies:
-    qs "^6.14.0"
+    qs "^6.16.0"
     depd "^2.0.0"
     etag "^1.8.1"
     once "^1.4.0"
@@ -633,28 +607,28 @@ eventsource-parser@^3.0.0, eventsource-parser@^3.0.1:
     cookie "^0.7.1"
     router "^2.2.0"
     accepts "^2.0.0"
-    type-is "^2.0.1"
+    type-is "^2.1.0"
     parseurl "^1.3.3"
     statuses "^2.0.1"
     encodeurl "^2.0.0"
     mime-types "^3.0.0"
-    proxy-addr "^2.0.7"
-    body-parser "^2.2.1"
+    proxy-addr "^2.0.8"
+    body-parser "^2.3.0"
     escape-html "^1.0.3"
     http-errors "^2.0.0"
     on-finished "^2.4.1"
-    content-type "^1.0.5"
+    content-type "^2.0.0"
     finalhandler "^2.1.0"
     range-parser "^1.2.1"
     serve-static "^2.2.0"
     cookie-signature "^1.2.1"
     merge-descriptors "^2.0.0"
-    content-disposition "^1.0.0"
+    content-disposition "^2.0.1"
 
 express-rate-limit@^8.2.1:
-  version "8.7.1"
-  resolved "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.1.tgz"
-  integrity sha512-2FXbqkygil3mZiXzEtM0IjE/UBmBNot0J1GEVrJT4JbrvwOSoEtqtO+wHbiMQELWe1eNvHoYRg2dkjOid+6JkA==
+  version "8.7.3"
+  resolved "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.3.tgz"
+  integrity sha512-zPLqDI2f0gV2WmGnacLf9XSSqn4VldRyP5LCzOwx0BKH40mO6+2PCFkoSsRO2jePx87/Kf6NUF6P2QOTKXHbQA==
   dependencies:
     debug "^4.4.3"
     ip-address "^10.2.0"
@@ -670,9 +644,9 @@ fast-sha256@^1.3.0:
   integrity sha512-n11RGP/lrWEFI/bWdygLxhI+pVeo1ZYIVwvvPkW7azl/rOy+F3HYRZ2K5zeE9mmkhQppyv9sQFx0JM9UabnpPQ==
 
 fast-uri@^3.0.1:
-  version "3.1.8"
-  resolved "https://registry.npmjs.org/fast-uri/-/fast-uri-3.1.8.tgz"
-  integrity sha512-GZMtZUTNRpOVIECoXwLNZS5xUGE+mVNbTB8h/7Rwh2TFWcBQiPzTgyZi05BF9UMZKkLJv8XBRJTlU7zg8+ZfMg==
+  version "3.1.9"
+  resolved "https://registry.npmjs.org/fast-uri/-/fast-uri-3.1.9.tgz"
+  integrity sha512-hS/0Wt3Ya043oKXs0sIxrMpKQITXhMLIrVAKKXi4gozGC9v7YRWVnXIZzjNPTO02M9BdxLCWqK1yRXgNziVyJQ==
 
 finalhandler@^2.1.0:
   version "2.1.1"
@@ -743,9 +717,9 @@ hasown@^2.0.2:
     function-bind "^1.1.2"
 
 "hono@^4 || ^5.0.0-0", hono@^4.11.4:
-  version "4.13.13"
-  resolved "https://registry.npmjs.org/hono/-/hono-4.13.13.tgz"
-  integrity sha512-CQ46U0ZkAGmbT/4UxdzzGJpacP2IeKgY4a5/tOI9AABbpOMfK739wfDXmv1usCk+3RkKj1hQy4/fjhiwa2xlrA==
+  version "4.13.16"
+  resolved "https://registry.npmjs.org/hono/-/hono-4.13.16.tgz"
+  integrity sha512-AOLOEhvrV+iH92xXCnFr/5+3KjPKcI3xP63XJtX5spAnkznPdHijlIsUTpi7/9EhWqrTCekw5c5zh1K+YsVw7A==
 
 http-errors@^2.0.0, http-errors@^2.0.1, http-errors@~2.0.1:
   version "2.0.1"
@@ -766,7 +740,7 @@ https-proxy-agent@7.0.6:
     agent-base "^7.1.2"
     debug "4"
 
-iconv-lite@^0.7.2, iconv-lite@~0.7.0:
+iconv-lite@^0.7.3, iconv-lite@~0.7.0:
   version "0.7.3"
   resolved "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.7.3.tgz"
   integrity sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==
@@ -794,9 +768,9 @@ inherits@~2.0.4:
   integrity sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==
 
 ip-address@^10.2.0:
-  version "10.7.3"
-  resolved "https://registry.npmjs.org/ip-address/-/ip-address-10.7.3.tgz"
-  integrity sha512-A1kdq/tSb5QjvKvAMgIoEvDBIgL7qaqVP/jkvSwYYRZ9iEzvPpopxp2wQfu3SuZRHtpHNxMn8Fs0bS+gf5Xmwg==
+  version "10.7.6"
+  resolved "https://registry.npmjs.org/ip-address/-/ip-address-10.7.6.tgz"
+  integrity sha512-00LYkM6byILa9eQIx6qoaXCM40xTLd56AZ4vyaPW3YTyb49VZYPo5xsiAq4tuQ54GH4R7gVdYScJ1B7B77PuTg==
 
 ipaddr.js@1.9.1:
   version "1.9.1"
@@ -814,9 +788,9 @@ isexe@^2.0.0:
   integrity sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==
 
 jose@^6.1.3:
-  version "6.2.12"
-  resolved "https://registry.npmjs.org/jose/-/jose-6.2.12.tgz"
-  integrity sha512-9NiFmJEex0sy2Dk58j2UGBSHgUs2ypF9eZSu4L6vjOX3Dp96Sw1F3uL+H+D1sx02jZZdzUT0HgvCy59CuvXcWw==
+  version "6.2.15"
+  resolved "https://registry.npmjs.org/jose/-/jose-6.2.15.tgz"
+  integrity sha512-qdF6ewcZARtef63fJ9AKKZPgxw+t7USH6HLXYcD4CrdmSvDp79rpJSPFEKc90QBeGS63u1KQtN2MZQHC0yDIzA==
 
 js-levenshtein@1.1.6:
   version "1.1.6"
@@ -828,7 +802,7 @@ js-tokens@^4.0.0:
   resolved "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz"
   integrity sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==
 
-js-yaml@4.3.1:
+js-yaml@4.3.2:
   version "4.3.2"
   resolved "https://registry.npmjs.org/js-yaml/-/js-yaml-4.3.2.tgz"
   integrity sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==
@@ -915,9 +889,9 @@ object-inspect@^1.13.3, object-inspect@^1.13.4:
   integrity sha512-W67iLl4J2EXEGTbfeHCffrjDfitvLANg0UlX3wFUUSTx92KXRFegMHUVgSqE+wvhAbi4WqjGg9czysTV2Epbew==
 
 on-finished@^2.4.1:
-  version "2.4.1"
-  resolved "https://registry.npmjs.org/on-finished/-/on-finished-2.4.1.tgz"
-  integrity sha512-oVlzkg3ENAhCk2zdv7IJwd/QUD4z2RxRwpkcGY8psCVcCYZNq4wYnVWALHM+brtuJjePWiYF/ClmuDr8Ch5+kg==
+  version "2.4.2"
+  resolved "https://registry.npmjs.org/on-finished/-/on-finished-2.4.2.tgz"
+  integrity sha512-ATWUv387i+nLD49EiDoOft5scf32Vsdz3ktrQJG9bi7jRFmaXTssvyvj1EmeKVVgvesbqUtvQQvaS2TpTukAZQ==
   dependencies:
     ee-first "1.1.1"
 
@@ -933,6 +907,13 @@ openai@^6.38.0:
   resolved "https://registry.npmjs.org/openai/-/openai-6.38.0.tgz"
   integrity sha512-AoMplt2UalrpgUDMh3L09QWjNRlgJPipclQvA6sYAaeF6nHNBMgmikAZGmcYLn8on4d9sQY9Q8bOLfrBS7Lc8g==
 
+openapi-fetch@^0.17.0:
+  version "0.17.0"
+  resolved "https://registry.npmjs.org/openapi-fetch/-/openapi-fetch-0.17.0.tgz"
+  integrity sha512-PsbZR1wAPcG91eEthKhN+Zn92FMHxv+/faECIwjXdxfTODGSGegYv0sc1Olz+HYPvKOuoXfp+0pA2XVt2cI0Ig==
+  dependencies:
+    openapi-typescript-helpers "^0.1.0"
+
 openapi-typescript@^7.10.0:
   version "7.13.0"
   resolved "https://registry.npmjs.org/openapi-typescript/-/openapi-typescript-7.13.0.tgz"
@@ -944,6 +925,11 @@ openapi-typescript@^7.10.0:
     parse-json "^8.3.0"
     supports-color "^10.2.2"
     yargs-parser "^21.1.1"
+
+openapi-typescript-helpers@^0.1.0:
+  version "0.1.0"
+  resolved "https://registry.npmjs.org/openapi-typescript-helpers/-/openapi-typescript-helpers-0.1.0.tgz"
+  integrity sha512-OKTGPthhivLw/fHz6c3OPtg72vi86qaMlqbJuVJ23qOvQ+53uw1n7HdmkJFibloF7QEjDrDkzJiOJuockM/ljw==
 
 oxlint@^1.65.0:
   version "1.65.0"
@@ -1014,7 +1000,7 @@ prettier@^3.8.3:
   resolved "https://registry.npmjs.org/prettier/-/prettier-3.8.3.tgz"
   integrity sha512-7igPTM53cGHMW8xWuVTydi2KO233VFiTNyF5hLJqpilHfmn8C8gPf+PS7dUT64YcXFbiMGZxS9pCSxL/Dxm/Jw==
 
-proxy-addr@^2.0.7:
+proxy-addr@^2.0.8:
   version "2.0.8"
   resolved "https://registry.npmjs.org/proxy-addr/-/proxy-addr-2.0.8.tgz"
   integrity sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==
@@ -1022,10 +1008,10 @@ proxy-addr@^2.0.7:
     forwarded "0.2.0"
     ipaddr.js "1.9.1"
 
-qs@^6.14.0, qs@^6.15.2:
-  version "6.16.0"
-  resolved "https://registry.npmjs.org/qs/-/qs-6.16.0.tgz"
-  integrity sha512-h6fhOIaRrID2CbEY2fqs+7t+UXZo+MLAnU5gRIq85uFtdiUPCdsApMlHhXogKVM4HM2DVbIjGNTTYH2OcmP1vA==
+qs@^6.16.0, qs@^6.16.1:
+  version "6.17.1"
+  resolved "https://registry.npmjs.org/qs/-/qs-6.17.1.tgz"
+  integrity sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==
   dependencies:
     side-channel "^1.1.1"
     es-define-property "^1.0.1"
@@ -1191,7 +1177,7 @@ type-fest@^4.39.1:
   resolved "https://registry.npmjs.org/type-fest/-/type-fest-4.41.0.tgz"
   integrity sha512-TeTSQ6H5YHvpqVwBRcnLDCBnDOHWYu7IvGbHT6N8AOymcr9PJGjc1GTtiWZTYg0NCgYwvnYWEkVChQAr9bjfwA==
 
-type-is@^2.0.1, type-is@^2.1.0:
+type-is@^2.1.0:
   version "2.1.0"
   resolved "https://registry.npmjs.org/type-is/-/type-is-2.1.0.tgz"
   integrity sha512-faYHw0anBbc/kWF3zFTEnxSFOAGUX9GFbOBthvDdLsIlEoWOFOtS0zgCiQYwIskL9iGXZL3kAXD8OoZ4GmMATA==
@@ -1247,10 +1233,10 @@ yargs-parser@^21.1.1:
   resolved "https://registry.npmjs.org/yargs-parser/-/yargs-parser-21.1.1.tgz"
   integrity sha512-tVpsJW7DdjecAiFpbIB1e3qxIQsE6NoPc5/eTdrbbIC4h0LVsWhnoa3g+m2HclBIujHzsxZ4VJVA+GUuc2/LBw==
 
-"zod@^3.25 || ^4.0", "zod@^3.25.28 || ^4", zod@^4.0.0:
-  version "4.6.5"
-  resolved "https://registry.npmjs.org/zod/-/zod-4.6.5.tgz"
-  integrity sha512-v5l/aFXZQeai4awLbOpSoHecE9UiMrnfx75tEXLjNonXVARxQ5mOeipTjROUchszUNCqnE+hqAMujRsRHsut2Q==
+"zod@^3.25 || ^4.0", "zod@^3.25.28 || ^4", zod@^4.2.0, zod@^4.6.7:
+  version "4.6.7"
+  resolved "https://registry.npmjs.org/zod/-/zod-4.6.7.tgz"
+  integrity sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==
 
 zod-to-json-schema@^3.25.1:
   version "3.25.2"

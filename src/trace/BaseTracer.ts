@@ -17,7 +17,10 @@ import type { OpenAI } from "openai";
 import { AttributeKeys, InternalAttributeKeys } from "../JudgmentAttributeKeys";
 import { wrap } from "../instrumentation";
 import { JudgmentApiClient } from "../internal/api";
-import type { PendingEvalPayload } from "../internal/api/models/PendingEvalPayload";
+import type {
+  ConversationObservation,
+  PendingEvalPayload,
+} from "../internal/api/models";
 import { parseFunctionArgs } from "../utils/annotate";
 import { dontThrow } from "../utils/dont-throw";
 import { Logger } from "../utils/logger";
@@ -71,8 +74,21 @@ export interface ObserveOptions {
    * If `true`, run the function in a fresh linked trace instead of as a
    * child of the current trace, when an active parent span exists.
    * Defaults to `false`.
+   *
+   * @deprecated Linked traces will be removed in judgeval 2.0.
+   * Keep delegated work as nested spans in the parent trace.
    */
   fork?: boolean;
+}
+
+let forkDeprecationWarned = false;
+
+function warnForkDeprecated(): void {
+  if (forkDeprecationWarned) return;
+  forkDeprecationWarned = true;
+  Logger.warning(
+    "ObserveOptions.fork is deprecated and will be removed in judgeval 2.0. Keep delegated work as nested spans in the parent trace.",
+  );
 }
 
 /**
@@ -483,6 +499,47 @@ export abstract class BaseTracer {
     return proxy.withContext(ctx, () => fn(ctx));
   }
 
+  /**
+   * Tag every span in `fn` as one case of a test run.
+   *
+   * Sets `judgment.test.run_id` and `judgment.test.case_id` on the current
+   * span and on every span started inside `fn`, including the trace root,
+   * so Judgment can attach the trace to the run's case. The tags are scoped
+   * to `fn`, so concurrent cases don't leak into each other.
+   *
+   * Each case must be its own trace: Judgment reads the ids off the root
+   * span. Run concurrent cases outside any active span, not inside a shared
+   * parent span (the parent would take the last case's ids).
+   *
+   * @param runId - The test run id.
+   * @param caseId - The test case id.
+   * @param fn - Function to run as the case. Sync or async.
+   * @returns The return value of `fn`.
+   *
+   * @example
+   * ```typescript
+   * const run = await judgeval.testRuns.start(testSuiteId);
+   * for (const c of run.cases) {
+   *   await Tracer.testCase(run.run_id, c.case_id, () => supportAgent(c.input));
+   * }
+   * ```
+   *
+   * For a case that names a test environment, see `cannedToolResult`.
+   */
+  static testCase<T>(runId: string, caseId: string, fn: () => T): T {
+    const proxy = BaseTracer._getProxyProvider();
+    const currentSpan = proxy.getCurrentSpan();
+    if (currentSpan?.isRecording()) {
+      currentSpan.setAttribute(AttributeKeys.JUDGMENT_TEST_RUN_ID, runId);
+      currentSpan.setAttribute(AttributeKeys.JUDGMENT_TEST_CASE_ID, caseId);
+    }
+    const ctx = proxy.getCurrentContext();
+    const baggage = (getBaggage(ctx) ?? createBaggage())
+      .setEntry(AttributeKeys.JUDGMENT_TEST_RUN_ID, { value: runId })
+      .setEntry(AttributeKeys.JUDGMENT_TEST_CASE_ID, { value: caseId });
+    return proxy.withContext(setBaggage(ctx, baggage), fn);
+  }
+
   // ------------------------------------------------------------------ //
   //  Static API: Observation Decorator                                 //
   // ------------------------------------------------------------------ //
@@ -510,12 +567,6 @@ export abstract class BaseTracer {
    *   \@Tracer.observe({ spanType: "llm" })
    *   async chat(input: string) { ... }
    * }
-   *
-   * // Fork into a linked trace
-   * const delegate = Tracer.observe(runSubsystem, {
-   *   spanType: "agent",
-   *   fork: true,
-   * });
    * ```
    */
   static observe<TArgs extends unknown[], TReturn>(
@@ -547,12 +598,15 @@ export abstract class BaseTracer {
       recordOutput = true,
       fork = false,
     } = options ?? {};
-    const proxy = BaseTracer._getProxyProvider();
+    if (fork) warnForkDeprecated();
     const decorator = (
       innerFunc: (...args: TArgs) => TReturn,
     ): ((...args: TArgs) => TReturn) => {
       const name = spanName ?? innerFunc.name;
       return function (this: unknown, ...args: TArgs): TReturn {
+        // Looked up on each call: a function observed before `Tracer.init`
+        // would otherwise keep the no-op runtime and never record.
+        const proxy = BaseTracer._getProxyProvider();
         const otelTracer = proxy.getTracer(TRACER_NAME);
 
         const shouldFork =
@@ -802,6 +856,52 @@ export abstract class BaseTracer {
       target.setAttribute(
         key,
         serializeAttribute(value, BaseTracer._getSerializer()),
+      );
+    });
+  }
+
+  /**
+   * Record a model call in the conversation format.
+   *
+   * Writes `observation` as JSON to the span's
+   * `judgment.conversation.observation` attribute, which the Conversation
+   * view reads. Use it for model calls no integration records.
+   * `conversation_id`, `customer_id`, `user_id`, and `usage` default to the
+   * span's session, customer, customer user, and `judgment.usage.*`
+   * attributes. One span holds one observation; calling this again replaces
+   * it.
+   *
+   * Judgment does not store an observation that does not fit the format; it
+   * sets `judgment.conversation.warnings` on the span instead.
+   *
+   * @example
+   * ```ts
+   * Tracer.setConversationObservation({
+   *   model: "my-model-v2",
+   *   input: [{ type: "message", role: "user", content: [{ type: "text", text: question }] }],
+   *   output: [{ type: "message", role: "assistant", content: [{ type: "text", text: answer }] }],
+   * });
+   * ```
+   *
+   * @param observation - The model call.
+   * @param span - Target span. Defaults to the current active span.
+   */
+  static setConversationObservation(observation: ConversationObservation): void;
+  static setConversationObservation(
+    observation: ConversationObservation,
+    span: Span,
+  ): void;
+  static setConversationObservation(
+    observation: ConversationObservation,
+    span?: Span,
+  ): void {
+    dontThrow("BaseTracer.setConversationObservation", () => {
+      const target = BaseTracer._resolveSpan(span);
+      if (!target?.isRecording()) return;
+      // Always JSON: the server parses it, whatever serializer the tracer uses.
+      target.setAttribute(
+        AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION,
+        JSON.stringify(observation),
       );
     });
   }
