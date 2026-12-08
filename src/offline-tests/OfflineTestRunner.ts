@@ -275,6 +275,14 @@ export class OfflineTestRunner {
     testConfig: TestConfig,
     options: OfflineRunOptions = {},
   ): Promise<OfflineTestResult> {
+    // Removed options: plain-JS or untyped callers could still pass them, and
+    // the run would silently score stored traces instead of their agent.
+    if ("agentFunction" in options || "concurrency" in options) {
+      throw new Error(
+        "offlineTests.run no longer accepts agentFunction or concurrency. " +
+          "Use judgeval.testSuites and judgeval.testRuns to test an agent.",
+      );
+    }
     const {
       judgeVersions,
       datasetVersion,
