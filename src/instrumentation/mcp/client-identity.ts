@@ -5,7 +5,6 @@ const LEGACY_PREFIX = "judgment-mcp-v1.";
 const MAX_TOKEN_LENGTH = 4096;
 const MAX_INITIALIZE_BYTES = 8192;
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
 export interface ClientIdentity {
   readonly name?: string;
@@ -108,7 +107,8 @@ async function readInitializeBody(request: Request): Promise<unknown> {
   // Bound our copy without changing the body the MCP transport reads.
   const reader = request.clone().body?.getReader();
   if (reader === undefined) return undefined;
-  const chunks: Uint8Array[] = [];
+  const decoder = new TextDecoder();
+  let body = "";
   let length = 0;
   try {
     for (;;) {
@@ -116,18 +116,12 @@ async function readInitializeBody(request: Request): Promise<unknown> {
       if (done) break;
       length += value.byteLength;
       if (length > MAX_INITIALIZE_BYTES) return undefined;
-      chunks.push(value);
+      body += decoder.decode(value, { stream: true });
     }
   } finally {
     void reader.cancel().catch(() => {});
   }
-  const combined = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return JSON.parse(decoder.decode(combined));
+  return JSON.parse(body + decoder.decode());
 }
 
 function identityToken(message: unknown): string | undefined {
