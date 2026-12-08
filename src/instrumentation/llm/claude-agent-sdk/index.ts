@@ -17,7 +17,7 @@ type Params = {
   options?: { includePartialMessages?: boolean };
 };
 type Traced = AsyncIterable<AgentMessage> &
-  Partial<AsyncIterator<AgentMessage>>;
+  Partial<AsyncIterator<AgentMessage>> & { close?: () => void };
 
 type Step = IteratorResult<AgentMessage, unknown>;
 
@@ -159,6 +159,17 @@ export function wrapClaudeAgentQuery<T extends QueryFn>(query: T): T {
           hide,
         );
         Object.assign(result, own);
+      }
+      // `close()` stops the query without ending the iteration.
+      if (typeof result.close === "function") {
+        const close = result.close.bind(result);
+        result.close = () => {
+          try {
+            close();
+          } finally {
+            recorder.end();
+          }
+        };
       }
     });
     return result;

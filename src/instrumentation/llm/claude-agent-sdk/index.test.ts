@@ -111,6 +111,8 @@ class FakeQuery {
     this.interrupted = true;
     return Promise.resolve();
   }
+
+  close(): void {}
 }
 
 type Prompt = string | AsyncIterable<{ message: { content: string } }>;
@@ -607,6 +609,61 @@ describe("wrapClaudeAgentQuery", () => {
       { role: "assistant", content: "Hi!" },
       { role: "user", content: "Goodbye" },
     ]);
+  });
+
+  test("a streamed prompt read ahead still gives each turn its own prompt", async () => {
+    // The SDK reads queued prompts before the first turn ends.
+    const query = wrapClaudeAgentQuery(
+      (params: { prompt: Prompt }) =>
+        new FakeQuery(
+          (async function* () {
+            for await (const _ of params.prompt as AsyncIterable<unknown>);
+            yield assistant("msg_1", { type: "text", text: "ONE" });
+            yield result("ONE");
+            yield assistant("msg_2", { type: "text", text: "TWO" });
+            yield result("TWO");
+          })(),
+        ),
+    );
+    async function* prompt() {
+      yield { message: { content: "Say ONE" } };
+      yield { message: { content: "Say TWO" } };
+    }
+    await drain(query({ prompt: prompt() }));
+
+    const [first, second] = named("invoke_agent");
+    expect(json(first, AttributeKeys.JUDGMENT_INPUT)).toEqual([
+      { role: "user", content: "Say ONE" },
+    ]);
+    expect(json(second, AttributeKeys.JUDGMENT_INPUT)).toEqual([
+      { role: "user", content: "Say TWO" },
+    ]);
+  });
+
+  test("a structured result is the turn's output", async () => {
+    const query = wrapClaudeAgentQuery(
+      fakeQuery([
+        assistant("msg_1", { type: "text", text: '{"answer":4}' }),
+        result('{"answer":4}', { structured_output: { answer: 4 } }),
+      ]),
+    );
+    await drain(query({ prompt: "What is 2+2?" }));
+
+    expect(
+      json(named("invoke_agent")[0], AttributeKeys.JUDGMENT_OUTPUT),
+    ).toEqual({ answer: 4 });
+  });
+
+  test("close() ends the open spans", async () => {
+    const query = wrapClaudeAgentQuery(fakeQuery(toolTurn));
+    const q = query({ prompt: "What is 2+2?" });
+    await q.next();
+    await q.next();
+    q.close();
+    await processor.forceFlush();
+
+    expect(named("invoke_agent")).toHaveLength(1);
+    expect(named("generate_content")).toHaveLength(1);
   });
 
   test("breaking out early ends the spans and still closes the query", async () => {

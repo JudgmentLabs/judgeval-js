@@ -57,6 +57,8 @@ export interface AgentMessage {
   total_cost_usd?: number;
   duration_ms?: number;
   stop_reason?: string | null;
+  /** A `result` message's output, when the query asked for JSON Schema output. */
+  structured_output?: unknown;
   /** A `user` message's structured tool result. */
   tool_use_result?: unknown;
   /** A `task_notification`'s tool call, outcome and summary. */
@@ -155,7 +157,7 @@ export class QueryRecorder {
   private readonly appSessionId?: string;
   private sdkSessionId?: string;
   private prompts: { message: Message; at: Date }[] = [];
-  private turn?: { span: Span; context: Context; output?: string };
+  private turn?: { span: Span; context: Context; output?: unknown };
   private threads = new Map<string, Thread>();
   /** Open tool calls, with the subagent tool call each one runs under. */
   private tools = new Map<
@@ -362,7 +364,11 @@ export class QueryRecorder {
   private result(message: AgentMessage, now: Date): void {
     if (!this.turn) this.ensureTurn(now);
     const span = this.turn!.span;
-    if (typeof message.result === "string") this.turn!.output = message.result;
+    if (message.structured_output !== undefined) {
+      this.turn!.output = message.structured_output;
+    } else if (typeof message.result === "string") {
+      this.turn!.output = message.result;
+    }
     BaseTracer.setAttributes(
       {
         "claude_agent_sdk.result_subtype": message.subtype,
@@ -387,7 +393,8 @@ export class QueryRecorder {
   /** Start the turn if this is its first message, and return its context. */
   private ensureTurn(now: Date): Context {
     if (this.turn) return this.turn.context;
-    const prompts = this.prompts.splice(0);
+    // The SDK reads a streamed prompt ahead, but runs one turn per prompt.
+    const prompts = this.prompts.splice(0, 1);
     const start = prompts[0]?.at ?? now;
     const span = this.startSpan("invoke_agent", "agent", start, this.parent);
     BaseTracer.setInput(
