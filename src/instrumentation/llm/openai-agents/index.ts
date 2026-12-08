@@ -154,7 +154,8 @@ const resolved = Promise.resolve();
  * records the first model call's input and the last one's output.
  *
  * Spans carry the trace's `groupId` as their Judgment session ID, unless the
- * active trace already has one set with `Tracer.setSessionId`. A run inside
+ * active trace already has one set with `Tracer.setSessionId`, and as their
+ * conversation ID (the SDK trace ID when there's no group). A run inside
  * `Tracer.observe` nests under the observed span. Spans you create inside a
  * tool (with `Tracer.observe` or a `wrapOpenAI` client) don't nest under the
  * tool's span.
@@ -196,16 +197,20 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
   };
 
   const startRoot = (traceId: string, name: string, groupId: string | null) => {
-    let parent = getTraceRuntime().getCurrentContext();
-    const baggage = getBaggage(parent) ?? createBaggage();
+    const current = getTraceRuntime().getCurrentContext();
+    let baggage = getBaggage(current) ?? createBaggage();
     // A session ID the app set on the trace wins over the SDK's group ID.
-    // Baggage carries it onto every span of the run.
+    // Baggage carries these onto every span of the run.
     if (groupId && !baggage.getEntry(AttributeKeys.JUDGMENT_SESSION_ID)) {
-      parent = setBaggage(
-        parent,
-        baggage.setEntry(AttributeKeys.JUDGMENT_SESSION_ID, { value: groupId }),
-      );
+      baggage = baggage.setEntry(AttributeKeys.JUDGMENT_SESSION_ID, {
+        value: groupId,
+      });
     }
+    // One message history per group, or per run without one.
+    baggage = baggage.setEntry(AttributeKeys.GEN_AI_CONVERSATION_ID, {
+      value: groupId ?? traceId,
+    });
+    const parent = setBaggage(current, baggage);
     const root = start(name, "agent", new Date(), parent);
     roots.set(traceId, root);
     return root;

@@ -193,6 +193,12 @@ test("traces a run as root, agent, model and tool spans", async () => {
 
   expect(attr(root, AttributeKeys.JUDGMENT_SPAN_KIND)).toBe("agent");
   expect(root.parentSpanContext).toBeUndefined();
+  // Without a group, the run is its own conversation.
+  const conversationIds = models.map((s) =>
+    attr(s, AttributeKeys.GEN_AI_CONVERSATION_ID),
+  );
+  expect(conversationIds[0]).toMatch(/^trace_/);
+  expect(new Set(conversationIds).size).toBe(1);
   expect(attr(root, AttributeKeys.JUDGMENT_OUTPUT)).toContain(
     "Sunny in Paris.",
   );
@@ -265,6 +271,9 @@ test("nests under an observed span and uses the trace's group ID as session ID",
   expect(attr(root, AttributeKeys.JUDGMENT_SESSION_ID)).toBe("conv_1");
   expect(
     attr(named("generate_content"), AttributeKeys.JUDGMENT_SESSION_ID),
+  ).toBe("conv_1");
+  expect(
+    attr(named("generate_content"), AttributeKeys.GEN_AI_CONVERSATION_ID),
   ).toBe("conv_1");
 });
 
