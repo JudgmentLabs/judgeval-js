@@ -52,7 +52,7 @@ Run test suites against the agent in this folder.
 
 Exit codes: 1 if a test case fails, 2 if the command could not do its job.
 Also: judgeval version
-      judgeval keys claim CODE [--env-file .env]   Write the ingest API key a claim code reserved to an env file`;
+      judgeval keys claim CODE [--env-file .env]   Write the API key a claim code reserved to an env file`;
 
 /** A mistake in how the command was called; shown with exit code 2. */
 class UsageError extends Error {}
@@ -325,23 +325,36 @@ async function test(argv: string[]): Promise<number> {
   });
 }
 
-/** Set NAME=value lines in an env file, replacing lines that set the same names. */
-function setEnvVars(file: string, vars: Record<string, string>) {
+/** An env file's text with NAME=value lines set, replacing lines that set the same names. */
+function withEnvVars(text: string, vars: Record<string, string>): string {
   const names = Object.keys(vars).map((name) => `${name}=`);
-  const lines = readFileSync(file, "utf8")
+  const lines = text
     .split("\n")
     .filter((line) => !names.some((name) => line.startsWith(name)));
   if (lines[lines.length - 1] === "") lines.pop();
   for (const [name, value] of Object.entries(vars)) {
     lines.push(`${name}=${value}`);
   }
-  writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
+  return `${lines.join("\n")}\n`;
 }
 
 /**
+ * By the claim code's prefix: the route that redeems it, and the variable its
+ * key belongs in. An ingest key goes to the tracer, a personal key to the SDK.
+ */
+const CLAIMS = new Map([
+  [
+    "jkc_",
+    { route: "/v1/ingest-api-keys/claim", variable: "JUDGMENT_INGEST_KEY" },
+  ],
+  ["jpc_", { route: "/v1/api-keys/claim", variable: "JUDGMENT_API_KEY" }],
+]);
+
+/**
  * `judgeval keys claim CODE`: swap a claim code from the create_ingest_api_key
- * tool for an ingest API key, and write it to an env file. Prints only the
- * variable names, so the key never reaches a terminal or a coding agent.
+ * or create_personal_api_key tool for the key it reserved, and write it to an
+ * env file. Prints only the variable names, so the key never reaches a terminal
+ * or a coding agent.
  */
 async function keys(argv: string[]): Promise<number> {
   const { values, positionals } = util.parseArgs({
@@ -352,6 +365,10 @@ async function keys(argv: string[]): Promise<number> {
   const [action, code] = positionals;
   if (action !== "claim" || !code) {
     throw new UsageError("Usage: judgeval keys claim CODE [--env-file .env]");
+  }
+  const claim = CLAIMS.get(code.slice(0, 4));
+  if (!claim) {
+    throw new UsageError("Not a claim code. One starts with jkc_ or jpc_.");
   }
   const file = values["env-file"] ?? ".env";
   if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
@@ -369,16 +386,15 @@ async function keys(argv: string[]): Promise<number> {
   if (ignored.status === 1) {
     throw new UsageError(`git would commit ${file}. Ignore it first.`);
   }
-  // Before redeeming, so a file that cannot be written does not spend the code.
+  // Before redeeming, so a file that cannot be written or read does not spend
+  // the code.
   appendFileSync(file, "", { mode: 0o600 });
-  const response = await fetch(
-    new URL("/v1/ingest-api-keys/claim", JUDGMENT_API_URL),
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code }),
-    },
-  );
+  readFileSync(file);
+  const response = await fetch(new URL(claim.route, JUDGMENT_API_URL), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
   if (!response.ok) {
     throw new UsageError(`${response.status} ${await response.text()}`);
   }
@@ -387,12 +403,23 @@ async function keys(argv: string[]): Promise<number> {
     name: string;
     api_key: string;
   };
-  setEnvVars(file, {
-    JUDGMENT_INGEST_KEY: key.api_key,
-    JUDGMENT_ORG_ID: key.organization_id,
-  });
+  // Read again: the file may have changed while the request was out.
+  const before = readFileSync(file, "utf8");
+  writeFileSync(
+    file,
+    withEnvVars(before, {
+      [claim.variable]: key.api_key,
+      JUDGMENT_ORG_ID: key.organization_id,
+    }),
+  );
+  const replaced = /^JUDGMENT_ORG_ID=(.*)$/m.exec(before)?.[1];
+  if (replaced && replaced !== key.organization_id) {
+    console.error(
+      `Warning: ${file} had JUDGMENT_ORG_ID=${replaced}. Other keys in it may belong to that organization.`,
+    );
+  }
   console.log(
-    `Wrote JUDGMENT_INGEST_KEY and JUDGMENT_ORG_ID for key '${key.name}' to ${file}.`,
+    `Wrote ${claim.variable} and JUDGMENT_ORG_ID for key '${key.name}' to ${file}.`,
   );
   return 0;
 }
