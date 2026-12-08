@@ -193,6 +193,12 @@ test("traces a run as root, agent, model and tool spans", async () => {
 
   expect(attr(root, AttributeKeys.JUDGMENT_SPAN_KIND)).toBe("agent");
   expect(root.parentSpanContext).toBeUndefined();
+  // Without a group, the run is its own conversation.
+  const conversationIds = models.map((s) =>
+    attr(s, AttributeKeys.GEN_AI_CONVERSATION_ID),
+  );
+  expect(conversationIds[0]).toMatch(/^trace_/);
+  expect(new Set(conversationIds).size).toBe(1);
   expect(attr(root, AttributeKeys.JUDGMENT_OUTPUT)).toContain(
     "Sunny in Paris.",
   );
@@ -201,7 +207,46 @@ test("traces a run as root, agent, model and tool spans", async () => {
   );
 
   expect(attr(agent, AttributeKeys.JUDGMENT_SPAN_KIND)).toBe("agent");
+  expect(attr(agent, AttributeKeys.JUDGMENT_INPUT)).toContain(
+    "Weather in Paris?",
+  );
+  expect(attr(agent, AttributeKeys.JUDGMENT_OUTPUT)).toContain(
+    "Sunny in Paris.",
+  );
   expect(models).toHaveLength(2);
+  const [first, second] = models.map((s) =>
+    JSON.parse(
+      attr(s, AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION) as string,
+    ),
+  );
+  const prompt = {
+    type: "message",
+    role: "user",
+    content: [{ type: "text", text: "Weather in Paris?" }],
+  };
+  const call = {
+    type: "tool_call",
+    call_id: "call_1",
+    name: "get_weather",
+    arguments: { city: "Paris" },
+  };
+  expect(first).toEqual({ model: "gpt-test", input: [prompt], output: [call] });
+  expect(second.input).toEqual([
+    prompt,
+    call,
+    {
+      type: "tool_result",
+      call_id: "call_1",
+      output: [{ type: "text", text: "sunny" }],
+    },
+  ]);
+  expect(second.output).toEqual([
+    {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "text", text: "Sunny in Paris." }],
+    },
+  ]);
   for (const model of models) {
     expect(attr(model, AttributeKeys.JUDGMENT_SPAN_KIND)).toBe("llm");
     expect(attr(model, AttributeKeys.JUDGMENT_LLM_MODEL_NAME)).toBe("gpt-test");
@@ -265,6 +310,9 @@ test("nests under an observed span and uses the trace's group ID as session ID",
   expect(attr(root, AttributeKeys.JUDGMENT_SESSION_ID)).toBe("conv_1");
   expect(
     attr(named("generate_content"), AttributeKeys.JUDGMENT_SESSION_ID),
+  ).toBe("conv_1");
+  expect(
+    attr(named("generate_content"), AttributeKeys.GEN_AI_CONVERSATION_ID),
   ).toBe("conv_1");
 });
 

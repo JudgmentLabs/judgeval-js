@@ -14,6 +14,11 @@ import {
   setCurrentContextRefiner,
 } from "../../../trace/runtime";
 import { dontThrow } from "../../../utils/dont-throw";
+import type {
+  ConversationItem,
+  ConversationJson,
+  ConversationPart,
+} from "../../../internal/api/models";
 import { recordUsage } from "../openai/responses";
 import { recordChatUsage } from "../openai/utils";
 
@@ -71,9 +76,16 @@ interface OpenSpan {
   context: Context;
 }
 
+/** A root or agent span: it takes its first model call's input and last one's output. */
 interface Root extends OpenSpan {
   input?: unknown;
   output?: unknown;
+}
+
+interface Open extends Root {
+  traceId: string;
+  /** The agent span this span runs under, or is. */
+  agent?: Root;
 }
 
 /** What a model call recorded, from either kind of model span. */
@@ -82,6 +94,8 @@ interface ModelCall {
   input?: unknown;
   output?: unknown;
   recordUsage(span: Span): void;
+  /** The call in Judgment's conversation format, when the API's is known. */
+  conversation?(): { input: ConversationItem[]; output: ConversationItem[] };
 }
 
 /** Span name, Judgment span kind and, for model spans, the call, per SDK span type. */
@@ -111,6 +125,10 @@ const SPAN_TYPES: Record<
       recordUsage: (span) => {
         if (d._response?.usage) recordUsage(span, d._response.usage);
       },
+      conversation: () => ({
+        input: responseItems(d._input),
+        output: responseItems(d._response?.output),
+      }),
     }),
   },
   // Other models, such as Chat Completions: `output` holds the raw completion.
@@ -131,6 +149,83 @@ const SPAN_TYPES: Record<
   },
 };
 
+type Item = Record<string, unknown>;
+
+const textPart = (text: string): ConversationPart => ({ type: "text", text });
+
+/** A message's or tool output's content: a string, or a list of parts. */
+function parts(content: unknown): ConversationPart[] {
+  if (typeof content === "string") return [textPart(content)];
+  const list = Array.isArray(content) ? (content as Item[]) : [content as Item];
+  return list.map((part) =>
+    typeof part?.text === "string"
+      ? textPart(part.text)
+      : {
+          type: "custom",
+          kind: `openai:${String(part?.type)}`,
+          data: part as ConversationJson,
+        },
+  );
+}
+
+const parseArguments = (args: unknown): ConversationJson => {
+  try {
+    return typeof args === "string"
+      ? JSON.parse(args)
+      : (args as ConversationJson);
+  } catch {
+    return args as string;
+  }
+};
+
+/**
+ * One Responses input or output item in Judgment's conversation format. Takes
+ * the API's items and the Agents SDK's own (`callId`, `function_call_result`).
+ */
+function responseItem(item: Item): ConversationItem {
+  const callId = (item.call_id ?? item.callId) as string | undefined;
+  switch (item.type ?? "message") {
+    case "message":
+      return {
+        type: "message",
+        role: item.role === "developer" ? "system" : (item.role as "user"),
+        content: parts(item.content),
+      };
+    case "function_call":
+      return {
+        type: "tool_call",
+        call_id: callId,
+        name: item.name as string,
+        arguments: parseArguments(item.arguments),
+      };
+    case "function_call_output":
+    case "function_call_result":
+      return {
+        type: "tool_result",
+        call_id: callId,
+        output: parts(item.output),
+      };
+    case "reasoning":
+      return {
+        type: "reasoning",
+        text: ((item.summary ?? []) as Item[]).map((s) => s.text).join("\n"),
+      };
+    default:
+      return {
+        type: "custom",
+        kind: `openai:${String(item.type)}`,
+        data: item as ConversationJson,
+      };
+  }
+}
+
+function responseItems(value: unknown): ConversationItem[] {
+  if (typeof value === "string") {
+    return [{ type: "message", role: "user", content: [textPart(value)] }];
+  }
+  return Array.isArray(value) ? (value as Item[]).map(responseItem) : [];
+}
+
 function describe(data: SpanData): { name: string; kind: string } {
   const known = SPAN_TYPES[data.type];
   if (known) return { name: known.name(data), kind: known.kind };
@@ -139,8 +234,6 @@ function describe(data: SpanData): { name: string; kind: string } {
     kind: "span",
   };
 }
-
-const toDate = (iso: string | null): Date => (iso ? new Date(iso) : new Date());
 
 /** The SDK's error, preferring the tool's own error text when it records one. */
 function sdkError(error: NonNullable<AgentsSpan["error"]>): Error {
@@ -173,7 +266,8 @@ const resolved = Promise.resolve();
  * records the first model call's input and the last one's output.
  *
  * Spans carry the trace's `groupId` as their Judgment session ID, unless the
- * active trace already has one set with `Tracer.setSessionId`. A run inside
+ * active trace already has one set with `Tracer.setSessionId`, and as their
+ * conversation ID (the SDK trace ID when there's no group). A run inside
  * `Tracer.observe` nests under the observed span, and spans you create inside a
  * tool (with `Tracer.observe` or a `wrapOpenAI` client) nest under the tool's
  * span.
@@ -197,7 +291,7 @@ const resolved = Promise.resolve();
  */
 export function judgmentTracingProcessor(): JudgmentTracingProcessor {
   const roots = new Map<string, Root>();
-  const spans = new Map<string, OpenSpan & { traceId: string }>();
+  const spans = new Map<string, Open>();
 
   // Inside an SDK span, such as a tool's `execute`, the current context is
   // that span's, unless the app opened its own span under it since.
@@ -207,18 +301,15 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
     return spans.get(id)?.context ?? ctx;
   });
 
+  // The SDK calls the processor as spans start and end, so the tracer's own
+  // clock times them; the SDK's timestamps are whole milliseconds.
   const start = (
     name: string,
     kind: string,
-    startTime: Date,
     parent: Context,
     agentsSpanId?: string,
   ): OpenSpan => {
-    const span = BaseTracer.getOTELTracer().startSpan(
-      name,
-      { startTime },
-      parent,
-    );
+    const span = BaseTracer.getOTELTracer().startSpan(name, {}, parent);
     BaseTracer.setSpanKind(kind, span);
     const context = trace.setSpan(parent, span);
     return {
@@ -230,17 +321,21 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
   };
 
   const startRoot = (traceId: string, name: string, groupId: string | null) => {
-    let parent = getTraceRuntime().getCurrentContext();
-    const baggage = getBaggage(parent) ?? createBaggage();
+    const current = getTraceRuntime().getCurrentContext();
+    let baggage = getBaggage(current) ?? createBaggage();
     // A session ID the app set on the trace wins over the SDK's group ID.
-    // Baggage carries it onto every span of the run.
+    // Baggage carries these onto every span of the run.
     if (groupId && !baggage.getEntry(AttributeKeys.JUDGMENT_SESSION_ID)) {
-      parent = setBaggage(
-        parent,
-        baggage.setEntry(AttributeKeys.JUDGMENT_SESSION_ID, { value: groupId }),
-      );
+      baggage = baggage.setEntry(AttributeKeys.JUDGMENT_SESSION_ID, {
+        value: groupId,
+      });
     }
-    const root = start(name, "agent", new Date(), parent);
+    // One message history per group, or per run without one.
+    baggage = baggage.setEntry(AttributeKeys.GEN_AI_CONVERSATION_ID, {
+      value: groupId ?? traceId,
+    });
+    const parent = setBaggage(current, baggage);
+    const root = start(name, "agent", parent);
     roots.set(traceId, root);
     return root;
   };
@@ -255,12 +350,16 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
       open.span.end();
       spans.delete(id);
     }
-    if (root.input !== undefined) BaseTracer.setInput(root.input, root.span);
-    if (root.output !== undefined) BaseTracer.setOutput(root.output, root.span);
-    root.span.end();
+    endWithIO(root);
   };
 
-  const recordModelCall = (span: Span, call: ModelCall, root?: Root) => {
+  const endWithIO = (open: Root) => {
+    if (open.input !== undefined) BaseTracer.setInput(open.input, open.span);
+    if (open.output !== undefined) BaseTracer.setOutput(open.output, open.span);
+    open.span.end();
+  };
+
+  const recordModelCall = (span: Span, call: ModelCall, owners: Root[]) => {
     BaseTracer.setInput(call.input, span);
     BaseTracer.setOutput(call.output, span);
     BaseTracer.recordLLMMetadata(
@@ -268,9 +367,16 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
       span,
     );
     call.recordUsage(span);
-    if (root) {
-      root.input ??= call.input;
-      if (call.output !== undefined) root.output = call.output;
+    const conversation = call.conversation?.();
+    if (conversation) {
+      BaseTracer.setConversationObservation(
+        { model: call.model, ...conversation },
+        span,
+      );
+    }
+    for (const owner of owners) {
+      owner.input ??= call.input;
+      if (call.output !== undefined) owner.output = call.output;
     }
   };
 
@@ -296,18 +402,15 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
           roots.get(agentsSpan.traceId) ??
           startRoot(agentsSpan.traceId, "Agent workflow", null);
         const parent =
-          (agentsSpan.parentId && spans.get(agentsSpan.parentId)) || root;
+          (agentsSpan.parentId && spans.get(agentsSpan.parentId)) || undefined;
         const { name, kind } = describe(agentsSpan.spanData);
-        spans.set(agentsSpan.spanId, {
-          ...start(
-            name,
-            kind,
-            toDate(agentsSpan.startedAt),
-            parent.context,
-            agentsSpan.spanId,
-          ),
+        const open: Open = {
+          ...start(name, kind, (parent ?? root).context, agentsSpan.spanId),
           traceId: agentsSpan.traceId,
-        });
+        };
+        open.agent =
+          agentsSpan.spanData.type === "agent" ? open : parent?.agent;
+        spans.set(agentsSpan.spanId, open);
       });
       return resolved;
     },
@@ -317,14 +420,20 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
         const open = spans.get(agentsSpan.spanId);
         if (!open) return;
         spans.delete(agentsSpan.spanId);
-        const { span } = open;
+        const { span, agent } = open;
         const data = agentsSpan.spanData;
         const root = roots.get(agentsSpan.traceId);
 
         // Some fields, like a handoff's target agent, are only set by the end.
         span.updateName(describe(data).name);
         const call = SPAN_TYPES[data.type]?.call?.(data);
-        if (call) recordModelCall(span, call, root);
+        if (call) {
+          recordModelCall(
+            span,
+            call,
+            [root, agent].filter((o): o is Root => o !== undefined),
+          );
+        }
         if (data.type === "function") {
           BaseTracer.setInput(data.input, span);
           BaseTracer.setOutput(data.output, span);
@@ -337,7 +446,8 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
             BaseTracer.setError(error, root.span);
           }
         }
-        span.end(toDate(agentsSpan.endedAt));
+        if (data.type === "agent") endWithIO(open);
+        else span.end();
       });
       return resolved;
     },
