@@ -86,8 +86,8 @@ interface Message {
   tool_calls?: { id: string; name: string; input: unknown }[];
 }
 
-/** Images in a message, kept off it so `judgment.input` stays text. */
-const imagesOf = new WeakMap<Message, ConversationPart[]>();
+/** A message's text and images in order, kept off it so `judgment.input` stays text. */
+const partsOf = new WeakMap<Message, ConversationPart[]>();
 
 /** Larger base64 images are recorded as a placeholder, to keep spans small. */
 const MAX_IMAGE_BYTES = 1024 * 1024;
@@ -112,26 +112,39 @@ function imagePart(source: Block["source"]): ConversationPart | undefined {
   };
 }
 
-/** `message`, remembering the images in `content` for Conversation View. */
+/**
+ * `message`, remembering `content`'s text and images in order for
+ * Conversation View when it has images.
+ */
 function withImages(message: Message, content: Content | undefined): Message {
-  const images = blocksOf(content).flatMap((block) => {
-    const part = block.type === "image" ? imagePart(block.source) : undefined;
-    return part ? [part] : [];
-  });
-  if (images.length) imagesOf.set(message, images);
+  const blocks = blocksOf(content);
+  if (!blocks.some((block) => block.type === "image")) return message;
+  partsOf.set(
+    message,
+    blocks.flatMap((block): ConversationPart[] => {
+      if (block.type === "text" && block.text) {
+        return [{ type: "text", text: block.text }];
+      }
+      const part = block.type === "image" ? imagePart(block.source) : undefined;
+      return part ? [part] : [];
+    }),
+  );
   return message;
 }
 
 /** Messages in Judgment's conversation format. */
 function conversationItems(messages: Message[]): ConversationItem[] {
   return messages.flatMap((message): ConversationItem[] => {
-    const images = imagesOf.get(message) ?? [];
+    const text = message.content
+      ? [{ type: "text" as const, text: message.content }]
+      : [];
+    const parts = partsOf.get(message) ?? text;
     if (message.role === "tool") {
       return [
         {
           type: "tool_result",
           call_id: message.tool_call_id,
-          output: [{ type: "text", text: message.content ?? "" }, ...images],
+          output: parts.length ? parts : [{ type: "text", text: "" }],
         },
       ];
     }
@@ -143,14 +156,8 @@ function conversationItems(messages: Message[]): ConversationItem[] {
         arguments: call.input as ConversationJson,
       }),
     );
-    const content: ConversationPart[] = [
-      ...(message.content
-        ? [{ type: "text" as const, text: message.content }]
-        : []),
-      ...images,
-    ];
-    return content.length
-      ? [{ type: "message", role: message.role, content }, ...calls]
+    return parts.length
+      ? [{ type: "message", role: message.role, content: parts }, ...calls]
       : calls;
   });
 }

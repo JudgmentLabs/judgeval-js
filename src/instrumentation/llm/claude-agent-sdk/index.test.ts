@@ -710,8 +710,9 @@ describe("wrapClaudeAgentQuery", () => {
       yield {
         message: {
           content: [
-            { type: "text", text: "Compare these" },
+            { type: "text", text: "Compare this" },
             { type: "image", source: small },
+            { type: "text", text: "with this" },
             {
               type: "image",
               source: { type: "url", url: "https://x.test/a.png" },
@@ -731,22 +732,20 @@ describe("wrapClaudeAgentQuery", () => {
       type: "message",
       role: "user",
       content: [
-        { type: "text", text: "Compare these" },
+        { type: "text", text: "Compare this" },
         {
           type: "image",
           source: { type: "base64", data: "iVBORw0K" },
           media_type: "image/png",
         },
+        { type: "text", text: "with this" },
         { type: "image", source: { type: "url", url: "https://x.test/a.png" } },
       ],
     });
     expect(input[2]).toEqual({
       type: "tool_result",
       call_id: "tool_1",
-      output: [
-        { type: "text", text: "" },
-        { type: "text", text: "[image/jpeg, 1.5 MiB, not recorded]" },
-      ],
+      output: [{ type: "text", text: "[image/jpeg, 1.5 MiB, not recorded]" }],
     });
     // The span's own input stays text.
     expect(String(attr(second, AttributeKeys.JUDGMENT_INPUT))).not.toContain(
