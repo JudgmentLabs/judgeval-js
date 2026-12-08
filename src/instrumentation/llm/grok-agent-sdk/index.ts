@@ -372,7 +372,7 @@ export function traceGrokAgent(
           );
         }
         if (tool.main) {
-          turn.history.push({
+          const result: ConversationItem = {
             type: "tool_result",
             call_id: callId,
             output: [
@@ -385,7 +385,11 @@ export function traceGrokAgent(
               },
             ],
             ...(data.isError ? { error: { message: "Tool failed" } } : {}),
-          });
+          };
+          turn.history.push(result);
+          // A local tool's completion can start the next step before its
+          // result arrives; a step with no output yet is the one reading it.
+          if (step && !step.output.length) step.input.push(result);
         }
         tool.span.end(after(tool.start, at));
         break;

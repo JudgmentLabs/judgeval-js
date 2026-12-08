@@ -255,6 +255,34 @@ test("records each model call's conversation for Conversation View", async () =>
   ]);
 });
 
+test("a tool result that arrives after the next step starts is in its input", async () => {
+  // Local tools: the tool's completion starts the next step first.
+  const spans = await run([
+    event("message.received", { text: "Weather?" }),
+    event("turn.started"),
+    event("step.started"),
+    event("actions.requested", {
+      calls: [{ callId: "c1", toolName: "get_weather", args: {} }],
+    }),
+    event("step.started"),
+    event("action.result", { callId: "c1", output: "sunny", isError: false }),
+    event("message.completed", { text: "Sunny." }),
+    event("turn.completed", { result: "Sunny." }),
+  ]);
+
+  const second = spans.filter((s) => s.name === "generate_content")[1];
+  const { input } = JSON.parse(
+    second.attributes[
+      AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION
+    ] as string,
+  );
+  expect(input.at(-1)).toEqual({
+    type: "tool_result",
+    call_id: "c1",
+    output: [{ type: "text", text: "sunny" }],
+  });
+});
+
 test("a tool that returns within the same millisecond still has a duration", async () => {
   second = 0;
   const started = event("actions.requested", {
