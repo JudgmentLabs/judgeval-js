@@ -39,6 +39,7 @@ export enum AttributeKeys {
 
   GEN_AI_PROMPT = "gen_ai.prompt",
   GEN_AI_COMPLETION = "gen_ai.completion",
+  GEN_AI_CONVERSATION_ID = "gen_ai.conversation.id",
   GEN_AI_REQUEST_MODEL = "gen_ai.request.model",
   GEN_AI_RESPONSE_MODEL = "gen_ai.response.model",
   GEN_AI_SYSTEM = "gen_ai.system",

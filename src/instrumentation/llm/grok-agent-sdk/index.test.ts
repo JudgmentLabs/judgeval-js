@@ -159,6 +159,7 @@ test("traces a turn as agent, model and tool spans", async () => {
   for (const span of [...steps, flights, weather]) {
     expect(parentOf(span)).toBe(idOf(root));
     expect(attr(span, AttributeKeys.JUDGMENT_SESSION_ID)).toBe(SESSION);
+    expect(attr(span, AttributeKeys.GEN_AI_CONVERSATION_ID)).toBe(SESSION);
   }
 
   expect(steps).toHaveLength(2);

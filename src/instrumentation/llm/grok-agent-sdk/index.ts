@@ -129,6 +129,12 @@ export function traceGrokAgent(
     );
     BaseTracer.setSpanKind(kind, span);
     BaseTracer.setAttribute(AttributeKeys.JUDGMENT_SESSION_ID, sessionId, span);
+    // The session is one message history.
+    BaseTracer.setAttribute(
+      AttributeKeys.GEN_AI_CONVERSATION_ID,
+      sessionId,
+      span,
+    );
     return span;
   };
 
