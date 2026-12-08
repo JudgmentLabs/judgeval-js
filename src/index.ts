@@ -25,6 +25,7 @@ export {
 export {
   wrap,
   wrapAnthropicManagedAgents,
+  wrapClaudeAgentQuery,
   wrapOpenAI,
 } from "./instrumentation";
 
