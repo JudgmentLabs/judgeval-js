@@ -17,11 +17,17 @@ export {
 
 export {
   judgmentTracingProcessor,
+  traceGrokAgent,
   wrap,
   wrapAnthropicManagedAgents,
   wrapClaudeAgentQuery,
   wrapOpenAI,
 } from "./instrumentation";
+export type {
+  GrokHookContext,
+  GrokSessionEvent,
+  TraceGrokAgentOptions,
+} from "./instrumentation/llm/grok-agent-sdk";
 
 export {
   instrumentMcpServer,
