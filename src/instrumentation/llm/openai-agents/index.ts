@@ -403,9 +403,16 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
           startRoot(agentsSpan.traceId, "Agent workflow", null);
         const parent =
           (agentsSpan.parentId && spans.get(agentsSpan.parentId)) || undefined;
+        // Inside its parent (a tool's `execute`, say), the live context also
+        // has what the app set since, such as `Tracer.setSessionId`.
+        const live = getTraceRuntime().getCurrentContext();
+        const context =
+          parent && live.getValue(AGENTS_SPAN_ID) === agentsSpan.parentId
+            ? live
+            : (parent ?? root).context;
         const { name, kind } = describe(agentsSpan.spanData);
         const open: Open = {
-          ...start(name, kind, (parent ?? root).context, agentsSpan.spanId),
+          ...start(name, kind, context, agentsSpan.spanId),
           traceId: agentsSpan.traceId,
         };
         open.agent =

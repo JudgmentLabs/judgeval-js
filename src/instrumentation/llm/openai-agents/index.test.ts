@@ -7,6 +7,7 @@ import {
   setTraceProcessors,
   setTracingDisabled,
   tool,
+  withCustomSpan,
   withTrace,
 } from "@openai/agents";
 import { SpanStatusCode } from "@opentelemetry/api";
@@ -333,6 +334,30 @@ test("nests spans created inside a tool under the tool's span", async () => {
   expect(parentOf(named("fetch_forecast"))).toBe(
     named("lookup").spanContext().spanId,
   );
+});
+
+test("an SDK span opened inside a tool keeps the tool's session ID", async () => {
+  fakeOpenAI([callWeather, reply]);
+  const observeForecast = BaseTracer.observe(() => Promise.resolve("sunny"), {
+    spanName: "fetch_forecast",
+  });
+  await run(
+    weatherAgent(() => {
+      BaseTracer.setSessionId("tool-session");
+      return withCustomSpan(observeForecast, { data: { name: "forecast" } });
+    }),
+    "Weather?",
+  );
+  await settle();
+
+  const custom = named("custom forecast");
+  expect(parentOf(custom)).toBe(
+    named("execute_tool get_weather").spanContext().spanId,
+  );
+  expect(attr(custom, AttributeKeys.JUDGMENT_SESSION_ID)).toBe("tool-session");
+  expect(
+    attr(named("fetch_forecast"), AttributeKeys.JUDGMENT_SESSION_ID),
+  ).toBe("tool-session");
 });
 
 test("never throws into the SDK, even before Tracer.init", async () => {
