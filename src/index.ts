@@ -1,8 +1,4 @@
-export {
-  Judgeval,
-  type JudgevalConfig,
-  type JudgevalOfflineTracerOptions,
-} from "./Judgeval";
+export { Judgeval, type JudgevalConfig } from "./Judgeval";
 
 export {
   BaseTracer,
@@ -11,11 +7,8 @@ export {
   JudgmentSpanExporter,
   JudgmentTracerProvider,
   Tracer,
-  OfflineTracer,
-  type OfflineTracerConfig,
   NoOpSpanExporter,
   NoOpSpanProcessor,
-  OfflineJudgmentSpanProcessor,
   ALLOW_ALL_BAGGAGE_KEYS,
   type BaggageKeyPredicate,
   baggage,
@@ -26,6 +19,7 @@ export {
   traceGrokAgent,
   wrap,
   wrapAnthropicManagedAgents,
+  wrapClaudeAgentQuery,
   wrapOpenAI,
 } from "./instrumentation";
 export type {
@@ -112,7 +106,6 @@ export {
   type OfflineScorerData,
   type OfflineExampleResult,
   type OfflineTestResult,
-  type AgentFunction,
   type PassConditionFn,
 } from "./offline-tests";
 
