@@ -57,6 +57,8 @@ export interface AgentMessage {
   total_cost_usd?: number;
   duration_ms?: number;
   stop_reason?: string | null;
+  /** Client uuids of the prompts a turn has consumed, on its main assistant messages. */
+  user_message_uuids?: string[];
   /** A `result` message's output, when the query asked for JSON Schema output. */
   structured_output?: unknown;
   /** A `user` message's structured tool result. */
@@ -156,8 +158,15 @@ export class QueryRecorder {
   private readonly parent: Context;
   private readonly appSessionId?: string;
   private sdkSessionId?: string;
-  private prompts: { message: Message; at: Date }[] = [];
-  private turn?: { span: Span; context: Context; output?: unknown };
+  private prompts: { message: Message; at: Date; uuid?: string }[] = [];
+  private turn?: {
+    span: Span;
+    context: Context;
+    input: Message[];
+    output?: unknown;
+  };
+  /** The query ended; the SDK can still hand over buffered messages. */
+  private ended = false;
   private threads = new Map<string, Thread>();
   /** Open tool calls, with the subagent tool call each one runs under. */
   private tools = new Map<
@@ -181,17 +190,19 @@ export class QueryRecorder {
     )?.value;
   }
 
-  prompt(content: Content | undefined): void {
+  prompt(content: Content | undefined, uuid?: string): void {
     dontThrow("ClaudeAgentQuery.prompt", () => {
       this.prompts.push({
         message: { role: "user", content: textOf(content) },
         at: new Date(),
+        uuid,
       });
     });
   }
 
   record(message: AgentMessage): void {
     dontThrow("ClaudeAgentQuery.record", () => {
+      if (this.ended) return;
       const now = new Date();
       if (message.session_id && !this.sdkSessionId) {
         this.sdkSessionId = message.session_id;
@@ -211,6 +222,7 @@ export class QueryRecorder {
   /** The query ended: by finishing, failing, or being closed early. */
   end(error?: unknown): void {
     dontThrow("ClaudeAgentQuery.end", () => {
+      this.ended = true;
       const now = new Date();
       this.endTurn(now, error);
       for (const id of this.background) {
@@ -231,7 +243,11 @@ export class QueryRecorder {
       this.background.has(message.parent_tool_use_id)
         ? this.tools.get(message.parent_tool_use_id)
         : undefined;
-    const turnContext = backgroundTool?.context ?? this.ensureTurn(now);
+    const uuids = message.parent_tool_use_id
+      ? undefined
+      : message.user_message_uuids;
+    const turnContext = backgroundTool?.context ?? this.ensureTurn(now, uuids);
+    if (!backgroundTool && uuids) this.addPrompts(this.takePrompts(uuids));
     const thread = this.thread(message.parent_tool_use_id);
     const context = this.threadContext(message.parent_tool_use_id, turnContext);
     const response = message.message ?? {};
@@ -391,21 +407,34 @@ export class QueryRecorder {
   }
 
   /** Start the turn if this is its first message, and return its context. */
-  private ensureTurn(now: Date): Context {
+  private ensureTurn(now: Date, uuids?: string[]): Context {
     if (this.turn) return this.turn.context;
-    // The SDK reads a streamed prompt ahead, but runs one turn per prompt.
-    const prompts = this.prompts.splice(0, 1);
+    // The SDK reads a streamed prompt ahead. A turn runs the prompts it names,
+    // or else the next one.
+    let prompts = this.takePrompts(uuids);
+    if (!prompts.length) prompts = this.prompts.splice(0, 1);
     const start = prompts[0]?.at ?? now;
     const span = this.startSpan("invoke_agent", "agent", start, this.parent);
-    BaseTracer.setInput(
-      prompts.map((p) => p.message),
-      span,
-    );
-    this.turn = { span, context: trace.setSpan(this.parent, span) };
-    const main = this.thread(null);
-    main.history.push(...prompts.map((p) => p.message));
-    main.nextStart = start;
+    this.turn = { span, context: trace.setSpan(this.parent, span), input: [] };
+    this.addPrompts(prompts);
+    this.thread(null).nextStart = start;
     return this.turn.context;
+  }
+
+  /** The queued prompts among `uuids`. */
+  private takePrompts(uuids: string[] | undefined) {
+    const taken = this.prompts.filter((p) => p.uuid && uuids?.includes(p.uuid));
+    this.prompts = this.prompts.filter((p) => !taken.includes(p));
+    return taken;
+  }
+
+  /** Add prompts the turn consumed to its input and the conversation. */
+  private addPrompts(prompts: { message: Message }[]): void {
+    if (!this.turn || !prompts.length) return;
+    const messages = prompts.map((p) => p.message);
+    this.turn.input.push(...messages);
+    this.thread(null).history.push(...messages);
+    BaseTracer.setInput(this.turn.input, this.turn.span);
   }
 
   /** Ends the open turn, and fails the tool calls that never got a result. */

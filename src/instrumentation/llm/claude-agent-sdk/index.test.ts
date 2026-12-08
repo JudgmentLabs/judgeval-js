@@ -640,6 +640,39 @@ describe("wrapClaudeAgentQuery", () => {
     ]);
   });
 
+  test("prompts the SDK merges into one turn are all that turn's input", async () => {
+    const query = wrapClaudeAgentQuery(
+      (params: { prompt: Prompt }) =>
+        new FakeQuery(
+          (async function* () {
+            const uuids: string[] = [];
+            for await (const sent of params.prompt as AsyncIterable<{
+              uuid: string;
+            }>) {
+              uuids.push(sent.uuid);
+            }
+            yield {
+              ...assistant("msg_1", { type: "text", text: "ONE TWO" }),
+              user_message_uuids: uuids,
+            };
+            yield result("ONE TWO");
+          })(),
+        ),
+    );
+    async function* prompt() {
+      yield { message: { content: "Say ONE" } };
+      yield { message: { content: "Say TWO" } };
+    }
+    await drain(query({ prompt: prompt() }));
+
+    const turns = named("invoke_agent");
+    expect(turns).toHaveLength(1);
+    expect(json(turns[0], AttributeKeys.JUDGMENT_INPUT)).toEqual([
+      { role: "user", content: "Say ONE" },
+      { role: "user", content: "Say TWO" },
+    ]);
+  });
+
   test("a structured result is the turn's output", async () => {
     const query = wrapClaudeAgentQuery(
       fakeQuery([
@@ -664,6 +697,18 @@ describe("wrapClaudeAgentQuery", () => {
 
     expect(named("invoke_agent")).toHaveLength(1);
     expect(named("generate_content")).toHaveLength(1);
+  });
+
+  test("messages buffered after close() don't start another turn", async () => {
+    const query = wrapClaudeAgentQuery(fakeQuery(toolTurn));
+    const q = query({ prompt: "What is 2+2?" });
+    await q.next();
+    await q.next();
+    q.close();
+    while (!(await q.next()).done);
+    await processor.forceFlush();
+
+    expect(named("invoke_agent")).toHaveLength(1);
   });
 
   test("breaking out early ends the spans and still closes the query", async () => {

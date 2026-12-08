@@ -9,6 +9,7 @@ type QueryFn = (params: {
 }) => AsyncIterable<unknown>;
 
 interface PromptMessage {
+  uuid?: string;
   message?: { content?: Content };
 }
 
@@ -70,8 +71,12 @@ async function* observePrompt(
   recorder: QueryRecorder,
 ): AsyncGenerator<PromptMessage> {
   for await (const message of prompt) {
-    recorder.prompt(message.message?.content);
-    yield message;
+    // The SDK lists each turn's prompts by uuid, so give every prompt one.
+    const stamped = message.uuid
+      ? message
+      : { ...message, uuid: crypto.randomUUID() };
+    recorder.prompt(stamped.message?.content, stamped.uuid);
+    yield stamped;
   }
 }
 
