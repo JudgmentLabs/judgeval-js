@@ -72,8 +72,7 @@ describe("judgeval keys claim refuses", () => {
     const fetch = stubClaim();
     const error = spyOn(console, "error").mockImplementation(() => {});
     const folder = mkdtempSync(join(tmpdir(), "keys-"));
-    writeFileSync(join(folder, "real.env"), "");
-    symlinkSync(join(folder, "real.env"), join(folder, ".env"));
+    symlinkSync(join(folder, "not-yet.env"), join(folder, ".env"));
 
     const code = await runCli([
       "keys",

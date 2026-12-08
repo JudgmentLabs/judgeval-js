@@ -3,7 +3,6 @@
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
-  existsSync,
   lstatSync,
   readFileSync,
   writeFileSync,
@@ -355,14 +354,18 @@ async function keys(argv: string[]): Promise<number> {
     throw new UsageError("Usage: judgeval keys claim CODE [--env-file .env]");
   }
   const file = values["env-file"] ?? ".env";
-  if (existsSync(file) && lstatSync(file).isSymbolicLink()) {
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
     throw new UsageError(`${file} is a symlink. Pass the file itself.`);
   }
   // Exit 1: git would commit the file, as it is tracked or not ignored.
   // Exit 128, or no git: the file is outside a repository.
-  const ignored = spawnSync("git", ["check-ignore", "-q", basename(file)], {
-    cwd: dirname(resolve(file)),
-  });
+  const ignored = spawnSync(
+    "git",
+    ["check-ignore", "-q", "--", basename(file)],
+    {
+      cwd: dirname(resolve(file)),
+    },
+  );
   if (ignored.status === 1) {
     throw new UsageError(`git would commit ${file}. Ignore it first.`);
   }
