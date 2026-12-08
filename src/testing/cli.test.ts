@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCli } from "./cli";
@@ -63,6 +63,46 @@ describe("judgeval keys claim", () => {
     ]);
 
     expect([code, fetch.mock.calls.length]).toEqual([2, 0]);
+    error.mockRestore();
+  });
+});
+
+describe("judgeval keys claim refuses", () => {
+  test("a symlinked env file, without spending the code", async () => {
+    const fetch = stubClaim();
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const folder = mkdtempSync(join(tmpdir(), "keys-"));
+    writeFileSync(join(folder, "real.env"), "");
+    symlinkSync(join(folder, "real.env"), join(folder, ".env"));
+
+    const code = await runCli([
+      "keys",
+      "claim",
+      "jkc_code",
+      "--env-file",
+      join(folder, ".env"),
+    ]);
+
+    expect([code, fetch.mock.calls.length]).toEqual([2, 0]);
+    fetch.mockRestore();
+    error.mockRestore();
+  });
+
+  test("a file it cannot write, without spending the code", async () => {
+    const fetch = stubClaim();
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const folder = mkdtempSync(join(tmpdir(), "keys-"));
+
+    const code = await runCli([
+      "keys",
+      "claim",
+      "jkc_code",
+      "--env-file",
+      join(folder, "missing", ".env"),
+    ]);
+
+    expect([code, fetch.mock.calls.length]).toEqual([2, 0]);
+    fetch.mockRestore();
     error.mockRestore();
   });
 });

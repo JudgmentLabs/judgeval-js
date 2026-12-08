@@ -1,7 +1,13 @@
 /** The `judgeval` command: `judgeval test ...`, as the Python SDK has it. */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 // Not a named import: `parseArgs` is missing before Node 18.3, and a missing
@@ -322,11 +328,13 @@ async function test(argv: string[]): Promise<number> {
 
 /** Set NAME=value lines in an env file, replacing lines that set the same names. */
 function setEnvVars(file: string, vars: Record<string, string>) {
-  const lines = existsSync(file) ? readFileSync(file, "utf8").split("\n") : [];
+  const names = Object.keys(vars).map((name) => `${name}=`);
+  const lines = readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => !names.some((name) => line.startsWith(name)));
   if (lines[lines.length - 1] === "") lines.pop();
   for (const [name, value] of Object.entries(vars)) {
-    const index = lines.findIndex((line) => line.startsWith(`${name}=`));
-    lines.splice(index === -1 ? lines.length : index, 1, `${name}=${value}`);
+    lines.push(`${name}=${value}`);
   }
   writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
 }
@@ -347,14 +355,19 @@ async function keys(argv: string[]): Promise<number> {
     throw new UsageError("Usage: judgeval keys claim CODE [--env-file .env]");
   }
   const file = values["env-file"] ?? ".env";
+  if (existsSync(file) && lstatSync(file).isSymbolicLink()) {
+    throw new UsageError(`${file} is a symlink. Pass the file itself.`);
+  }
   // Exit 1: git would commit the file, as it is tracked or not ignored.
   // Exit 128, or no git: the file is outside a repository.
   const ignored = spawnSync("git", ["check-ignore", "-q", basename(file)], {
     cwd: dirname(resolve(file)),
   });
   if (ignored.status === 1) {
-    throw new UsageError(`Add ${file} to .gitignore first.`);
+    throw new UsageError(`git would commit ${file}. Ignore it first.`);
   }
+  // Before redeeming, so a file that cannot be written does not spend the code.
+  appendFileSync(file, "", { mode: 0o600 });
   const response = await fetch(
     new URL("/v1/ingest-api-keys/claim", JUDGMENT_API_URL),
     {
