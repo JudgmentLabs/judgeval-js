@@ -229,6 +229,43 @@ test("fails the turn and its unfinished tools when the turn fails", async () => 
   expect(tool.status.code).toBe(SpanStatusCode.ERROR);
 });
 
+test("adds a steered follow-up to the running turn, not the next one", async () => {
+  second = 0;
+  const spans = await run([
+    event("message.received", { text: "Plan a trip" }),
+    event("turn.started"),
+    event("message.received", { text: "Make it Chicago" }),
+    event("turn.completed", { result: "Done." }),
+    { ...event("message.received", { text: "Thanks" }), turnId: "turn_2" },
+    { ...event("turn.started"), turnId: "turn_2" },
+    { ...event("turn.completed"), turnId: "turn_2" },
+  ]);
+  const [first, next] = spans.filter((s) => s.name.startsWith("invoke_agent"));
+  expect(JSON.parse(String(attr(first, AttributeKeys.JUDGMENT_INPUT)))).toEqual(
+    ["Plan a trip", "Make it Chicago"],
+  );
+  expect(JSON.parse(String(attr(next, AttributeKeys.JUDGMENT_INPUT)))).toEqual([
+    "Thanks",
+  ]);
+});
+
+test("a cancelled turn isn't an error", async () => {
+  second = 0;
+  const spans = await run([
+    event("turn.started"),
+    event("step.started"),
+    event("actions.requested", {
+      calls: [{ callId: "c1", toolName: "search_flights" }],
+    }),
+    event("turn.failed", { message: "turn interrupted", status: "cancelled" }),
+  ]);
+  const root = spans.find((s) => s.name.startsWith("invoke_agent"))!;
+  const tool = spans.find((s) => s.name === "execute_tool search_flights")!;
+  expect(root.status.code).not.toBe(SpanStatusCode.ERROR);
+  expect(attr(root, "grok_agent_sdk.turn_status")).toBe("cancelled");
+  expect(tool.status.code).not.toBe(SpanStatusCode.ERROR);
+});
+
 test("keeps concurrent sessions apart", async () => {
   const handle = traceGrokAgent();
   const a = plannerTurn();

@@ -42,7 +42,6 @@ export interface GrokSessionEvent {
     result?: string;
     message?: string;
     status?: string;
-    code?: string;
   };
 }
 
@@ -71,6 +70,7 @@ interface Turn {
   context: Context;
   steps: Step[];
   tools: Map<string, { span: Span; context: Context }>;
+  input: string[];
   output?: string;
 }
 
@@ -84,6 +84,11 @@ interface Turn {
  * `execute_tool` span per tool call. Failed tools are marked as errors, and
  * a subagent's tool calls nest under the tool call that started it. Spans
  * carry the agent session ID as their Judgment session ID.
+ *
+ * A follow-up steered into a running turn is added to that turn's input. A
+ * cancelled turn (stopped, or preempted by a follow-up) isn't an error; it is
+ * tagged `grok_agent_sdk.turn_status: "cancelled"`. The events don't report a
+ * subagent's model calls, and tool calls made outside a turn aren't traced.
  *
  * Hooks see every session on every channel (HTTP, Slack, schedules), so no
  * per-call wrapping is needed.
@@ -105,7 +110,7 @@ export function traceGrokAgent(
   options: TraceGrokAgentOptions = {},
 ): (event: GrokSessionEvent, ctx?: GrokHookContext) => void {
   const turns = new Map<string, Turn>();
-  /** Prompts received for each session's next turn. */
+  /** Prompts received for turns that haven't started yet. */
   const prompts = new Map<string, string[]>();
 
   const startSpan = (
@@ -130,18 +135,33 @@ export function traceGrokAgent(
     step.span.end(step.end ?? at);
   };
 
-  const endTurn = (key: string, turn: Turn, at: Date, error?: Error) => {
+  /** End the turn, with `error` if it failed; without one if cancelled. */
+  const endTurn = (
+    key: string,
+    turn: Turn,
+    at: Date,
+    outcome: { error?: Error; cancelled?: boolean } = {},
+  ) => {
     turns.delete(key);
     for (const step of turn.steps) endStep(step, at);
     for (const { span } of turn.tools.values()) {
-      BaseTracer.setError(
-        error ?? new Error("The turn ended before the tool returned"),
-        span,
-      );
+      if (!outcome.cancelled) {
+        BaseTracer.setError(
+          outcome.error ?? new Error("The turn ended before the tool returned"),
+          span,
+        );
+      }
       span.end(at);
     }
     BaseTracer.setOutput(turn.output ?? "", turn.span);
-    if (error) BaseTracer.setError(error, turn.span);
+    if (outcome.error) BaseTracer.setError(outcome.error, turn.span);
+    if (outcome.cancelled) {
+      BaseTracer.setAttribute(
+        "grok_agent_sdk.turn_status",
+        "cancelled",
+        turn.span,
+      );
+    }
     turn.span.end(at);
   };
 
@@ -152,10 +172,14 @@ export function traceGrokAgent(
     const key = `${sessionId}:${event.turnId}`;
 
     if (event.type === "message.received") {
-      prompts.set(sessionId, [
-        ...(prompts.get(sessionId) ?? []),
-        data.text ?? "",
-      ]);
+      const running = turns.get(key);
+      if (running) {
+        // A follow-up steered into the running turn.
+        running.input.push(data.text ?? "");
+        BaseTracer.setInput(running.input, running.span);
+      } else {
+        prompts.set(key, [...(prompts.get(key) ?? []), data.text ?? ""]);
+      }
       return;
     }
     if (event.type === "turn.started") {
@@ -168,15 +192,21 @@ export function traceGrokAgent(
         parent,
         sessionId,
       );
-      BaseTracer.setInput(prompts.get(sessionId) ?? [], span);
-      prompts.delete(sessionId);
+      const input = prompts.get(key) ?? [];
+      prompts.delete(key);
+      BaseTracer.setInput(input, span);
       turns.set(key, {
         span,
         context: trace.setSpan(parent, span),
         steps: [],
         tools: new Map(),
+        input,
       });
       return;
+    }
+    // A turn cancelled while queued ends without ever starting.
+    if (event.type === "turn.completed" || event.type === "turn.failed") {
+      prompts.delete(key);
     }
 
     const turn = turns.get(key);
@@ -245,9 +275,10 @@ export function traceGrokAgent(
         }
         break;
       case "action.result": {
-        const tool = data.callId && turn.tools.get(data.callId);
-        if (!tool) break;
-        turn.tools.delete(data.callId!);
+        const { callId } = data;
+        const tool = callId ? turn.tools.get(callId) : undefined;
+        if (!callId || !tool) break;
+        turn.tools.delete(callId);
         BaseTracer.setOutput(data.output, tool.span);
         if (data.isError) {
           BaseTracer.setError(
@@ -265,7 +296,14 @@ export function traceGrokAgent(
         endTurn(key, turn, at);
         break;
       case "turn.failed":
-        endTurn(key, turn, at, new Error(data.message ?? "Turn failed"));
+        endTurn(
+          key,
+          turn,
+          at,
+          data.status === "cancelled"
+            ? { cancelled: true }
+            : { error: new Error(data.message ?? "Turn failed") },
+        );
         break;
     }
   };
