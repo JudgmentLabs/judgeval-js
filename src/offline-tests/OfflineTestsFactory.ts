@@ -159,13 +159,11 @@ export class OfflineTestsFactory {
   /**
    * Run an offline test for a test config.
    *
-   * Without `agentFunction`, the judges score each example's existing trace.
-   * With `agentFunction`, the agent runs once per example first and the judges
-   * score the resulting agent trace.
+   * The judges score each example's existing trace.
    *
    * @param testConfig - Test config name, id, or `TestConfig` object.
-   * @param options - Run options (agent function, judge versions, dataset
-   *   version, pass condition, assert, timeout, concurrency).
+   * @param options - Run options (judge versions, dataset version, pass
+   *   condition, assert, timeout, run name).
    */
   async run(
     testConfig: string | TestConfig,

@@ -26,7 +26,6 @@ export interface TraceRuntimeTracer {
   _tracerProvider: BasicTracerProvider;
   _client: JudgmentApiClient | null;
   _enableMonitoring: boolean;
-  supportsLiveInstrumentation: boolean;
   getSpanExporter(): JudgmentSpanExporter;
   getSpanProcessor(): JudgmentSpanProcessor;
 }
