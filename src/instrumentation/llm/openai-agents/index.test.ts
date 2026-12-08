@@ -1,0 +1,284 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import {
+  Agent,
+  run,
+  setDefaultOpenAIClient,
+  setTraceProcessors,
+  setTracingDisabled,
+  tool,
+  withTrace,
+} from "@openai/agents";
+import { SpanStatusCode } from "@opentelemetry/api";
+import {
+  BasicTracerProvider,
+  InMemorySpanExporter,
+  type ReadableSpan,
+} from "@opentelemetry/sdk-trace-base";
+import OpenAI from "openai";
+import { z } from "zod";
+import { AttributeKeys } from "../../../JudgmentAttributeKeys";
+import { BaseTracer } from "../../../trace/BaseTracer";
+import { JudgmentTracerProvider } from "../../../trace/JudgmentTracerProvider";
+import { NoOpSpanExporter } from "../../../trace/exporters/NoOpSpanExporter";
+import type { JudgmentSpanExporter } from "../../../trace/exporters/JudgmentSpanExporter";
+import { JudgmentSpanProcessor } from "../../../trace/processors/JudgmentSpanProcessor";
+import { judgmentTracingProcessor } from "./index";
+
+class FakeTracer extends BaseTracer {
+  constructor(
+    provider: BasicTracerProvider,
+    private readonly processor: JudgmentSpanProcessor,
+  ) {
+    super(
+      "test-project",
+      "test-project-id",
+      "test-key",
+      "test-org",
+      "https://example.com",
+      null,
+      JSON.stringify,
+      provider,
+      null,
+      false,
+    );
+  }
+
+  getSpanProcessor(): JudgmentSpanProcessor {
+    return this.processor;
+  }
+
+  getSpanExporter(): JudgmentSpanExporter {
+    return new NoOpSpanExporter();
+  }
+}
+
+/** A Responses API reply with the given output items. */
+function response(id: string, output: unknown[]) {
+  return {
+    id,
+    object: "response",
+    created_at: 0,
+    status: "completed",
+    model: "gpt-test",
+    output,
+    usage: {
+      input_tokens: 100,
+      input_tokens_details: { cached_tokens: 40 },
+      output_tokens: 20,
+      output_tokens_details: { reasoning_tokens: 0 },
+      total_tokens: 120,
+    },
+  };
+}
+
+const callWeather = response("resp_1", [
+  {
+    type: "function_call",
+    id: "fc_1",
+    call_id: "call_1",
+    name: "get_weather",
+    arguments: JSON.stringify({ city: "Paris" }),
+    status: "completed",
+  },
+]);
+
+const reply = response("resp_2", [
+  {
+    type: "message",
+    id: "msg_1",
+    role: "assistant",
+    status: "completed",
+    content: [
+      { type: "output_text", text: "Sunny in Paris.", annotations: [] },
+    ],
+  },
+]);
+
+// The SDK keeps the first default client's model, so every test shares this
+// client and only swaps the queue. The SDK types its own copy of `openai` (v7),
+// and only the client's `fetch` matters here.
+let queue: unknown[] = [];
+setDefaultOpenAIClient(
+  new OpenAI({
+    apiKey: "test",
+    fetch: () =>
+      Promise.resolve(
+        new Response(JSON.stringify(queue.shift()), {
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+  }) as never,
+);
+
+/** Serve these replies to the SDK's OpenAI client, in order. */
+function fakeOpenAI(replies: unknown[]): void {
+  queue = [...replies];
+}
+
+let exporter: InMemorySpanExporter;
+let processor: JudgmentSpanProcessor;
+let cleanup: () => void;
+
+/** Waits for the SDK's trace end, which is dispatched after `run` returns. */
+async function settle(): Promise<void> {
+  let count = -1;
+  while (exporter.getFinishedSpans().length !== count) {
+    count = exporter.getFinishedSpans().length;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await processor.forceFlush();
+  }
+}
+
+beforeEach(() => {
+  exporter = new InMemorySpanExporter();
+  processor = new JudgmentSpanProcessor(null, exporter);
+  const tracer = new FakeTracer(
+    new BasicTracerProvider({ spanProcessors: [processor] }),
+    processor,
+  );
+  const proxy = JudgmentTracerProvider.getInstance();
+  const previous = proxy.getActiveTracer();
+  proxy.register(tracer);
+  proxy.setActive(tracer);
+  setTracingDisabled(false);
+  setTraceProcessors([judgmentTracingProcessor()]);
+  cleanup = () => {
+    proxy.deregister(tracer);
+    proxy.restoreActive(previous);
+  };
+});
+
+afterEach(() => {
+  setTraceProcessors([]);
+  cleanup();
+});
+
+const attr = (span: ReadableSpan, key: string) => span.attributes[key];
+const named = (name: string) => {
+  const found = exporter.getFinishedSpans().find((s) => s.name === name);
+  if (!found)
+    throw new Error(
+      `No span named ${name} in ${exporter.getFinishedSpans().map((s) => s.name)}`,
+    );
+  return found;
+};
+const parentOf = (span: ReadableSpan) => span.parentSpanContext?.spanId;
+
+function weatherAgent(execute: (input: { city: string }) => Promise<string>) {
+  return new Agent({
+    name: "Forecaster",
+    model: "gpt-test",
+    tools: [
+      tool({
+        name: "get_weather",
+        description: "Weather for a city",
+        parameters: z.object({ city: z.string() }),
+        execute,
+      }),
+    ],
+  });
+}
+
+test("traces a run as root, agent, model and tool spans", async () => {
+  fakeOpenAI([callWeather, reply]);
+  const result = await run(
+    weatherAgent(() => Promise.resolve("sunny")),
+    "Weather in Paris?",
+  );
+  expect(result.finalOutput).toBe("Sunny in Paris.");
+  await settle();
+
+  const root = named("Agent workflow");
+  const agent = named("invoke_agent Forecaster");
+  const tool = named("execute_tool get_weather");
+  const models = exporter
+    .getFinishedSpans()
+    .filter((s) => s.name === "generate_content");
+
+  expect(attr(root, AttributeKeys.JUDGMENT_SPAN_KIND)).toBe("agent");
+  expect(root.parentSpanContext).toBeUndefined();
+  expect(attr(root, AttributeKeys.JUDGMENT_OUTPUT)).toContain(
+    "Sunny in Paris.",
+  );
+  expect(attr(root, AttributeKeys.JUDGMENT_INPUT)).toContain(
+    "Weather in Paris?",
+  );
+
+  expect(attr(agent, AttributeKeys.JUDGMENT_SPAN_KIND)).toBe("agent");
+  expect(models).toHaveLength(2);
+  for (const model of models) {
+    expect(attr(model, AttributeKeys.JUDGMENT_SPAN_KIND)).toBe("llm");
+    expect(attr(model, AttributeKeys.JUDGMENT_LLM_MODEL_NAME)).toBe("gpt-test");
+    expect(
+      attr(model, AttributeKeys.JUDGMENT_USAGE_NON_CACHED_INPUT_TOKENS),
+    ).toBe(60);
+    expect(
+      attr(model, AttributeKeys.JUDGMENT_USAGE_CACHE_READ_INPUT_TOKENS),
+    ).toBe(40);
+    expect(attr(model, AttributeKeys.JUDGMENT_USAGE_OUTPUT_TOKENS)).toBe(20);
+  }
+
+  expect(attr(tool, AttributeKeys.JUDGMENT_SPAN_KIND)).toBe("tool");
+  expect(attr(tool, AttributeKeys.JUDGMENT_INPUT)).toContain("Paris");
+  expect(attr(tool, AttributeKeys.JUDGMENT_OUTPUT)).toContain("sunny");
+  expect(tool.status.code).not.toBe(SpanStatusCode.ERROR);
+
+  // Everything is in one trace, under the root.
+  const traceIds = new Set(
+    exporter.getFinishedSpans().map((s) => s.spanContext().traceId),
+  );
+  expect(traceIds.size).toBe(1);
+  expect(
+    exporter
+      .getFinishedSpans()
+      .filter((s) => s !== root)
+      .every((s) => parentOf(s) !== undefined),
+  ).toBe(true);
+});
+
+test("marks a failed tool as an error", async () => {
+  fakeOpenAI([callWeather, reply]);
+  await run(
+    weatherAgent(() => Promise.reject(new Error("weather service down"))),
+    "Weather in Paris?",
+  );
+  await settle();
+
+  const tool = named("execute_tool get_weather");
+  expect(tool.status.code).toBe(SpanStatusCode.ERROR);
+  // The SDK redacts tool error text unless the tool opts in.
+  expect(tool.status.message).toContain("Tool execution failed");
+  expect(named("Agent workflow").status.code).not.toBe(SpanStatusCode.ERROR);
+});
+
+test("nests under an observed span and uses the trace's group ID as session ID", async () => {
+  fakeOpenAI([reply]);
+  const agent = new Agent({ name: "Forecaster", model: "gpt-test" });
+  const observed = BaseTracer.observe(() =>
+    withTrace("Forecast", () => run(agent, "Hi"), { groupId: "conv_1" }),
+  );
+  await observed();
+  await settle();
+
+  const root = named("Forecast");
+  const outer = exporter
+    .getFinishedSpans()
+    .find((s) => s.spanContext().spanId === parentOf(root));
+  expect(outer).toBeDefined();
+  expect(outer!.spanContext().traceId).toBe(root.spanContext().traceId);
+  expect(attr(root, AttributeKeys.JUDGMENT_SESSION_ID)).toBe("conv_1");
+  expect(
+    attr(named("generate_content"), AttributeKeys.JUDGMENT_SESSION_ID),
+  ).toBe("conv_1");
+});
+
+test("never throws into the SDK, even before Tracer.init", async () => {
+  cleanup();
+  fakeOpenAI([reply]);
+  const result = await run(
+    new Agent({ name: "Forecaster", model: "gpt-test" }),
+    "Hi",
+  );
+  expect(result.finalOutput).toBe("Sunny in Paris.");
+  cleanup = () => {};
+});
