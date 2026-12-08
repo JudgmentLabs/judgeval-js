@@ -111,6 +111,8 @@ class FakeQuery {
     this.interrupted = true;
     return Promise.resolve();
   }
+
+  close(): void {}
 }
 
 type Prompt = string | AsyncIterable<{ message: { content: string } }>;
@@ -607,6 +609,212 @@ describe("wrapClaudeAgentQuery", () => {
       { role: "assistant", content: "Hi!" },
       { role: "user", content: "Goodbye" },
     ]);
+  });
+
+  test("a streamed prompt read ahead still gives each turn its own prompt", async () => {
+    // The SDK reads queued prompts before the first turn ends.
+    const query = wrapClaudeAgentQuery(
+      (params: { prompt: Prompt }) =>
+        new FakeQuery(
+          (async function* () {
+            for await (const _ of params.prompt as AsyncIterable<unknown>);
+            yield assistant("msg_1", { type: "text", text: "ONE" });
+            yield result("ONE");
+            yield assistant("msg_2", { type: "text", text: "TWO" });
+            yield result("TWO");
+          })(),
+        ),
+    );
+    async function* prompt() {
+      yield { message: { content: "Say ONE" } };
+      yield { message: { content: "Say TWO" } };
+    }
+    await drain(query({ prompt: prompt() }));
+
+    const [first, second] = named("invoke_agent");
+    expect(json(first, AttributeKeys.JUDGMENT_INPUT)).toEqual([
+      { role: "user", content: "Say ONE" },
+    ]);
+    expect(json(second, AttributeKeys.JUDGMENT_INPUT)).toEqual([
+      { role: "user", content: "Say TWO" },
+    ]);
+  });
+
+  test("prompts the SDK merges into one turn are all that turn's input", async () => {
+    const query = wrapClaudeAgentQuery(
+      (params: { prompt: Prompt }) =>
+        new FakeQuery(
+          (async function* () {
+            const uuids: string[] = [];
+            for await (const sent of params.prompt as AsyncIterable<{
+              uuid: string;
+            }>) {
+              uuids.push(sent.uuid);
+            }
+            yield {
+              ...assistant("msg_1", { type: "text", text: "ONE TWO" }),
+              user_message_uuids: uuids,
+            };
+            yield result("ONE TWO");
+          })(),
+        ),
+    );
+    async function* prompt() {
+      yield { message: { content: "Say ONE" } };
+      yield { message: { content: "Say TWO" } };
+    }
+    await drain(query({ prompt: prompt() }));
+
+    const turns = named("invoke_agent");
+    expect(turns).toHaveLength(1);
+    expect(json(turns[0], AttributeKeys.JUDGMENT_INPUT)).toEqual([
+      { role: "user", content: "Say ONE" },
+      { role: "user", content: "Say TWO" },
+    ]);
+  });
+
+  test("images in prompts and tool results reach the conversation", async () => {
+    const small = { type: "base64", media_type: "image/png", data: "iVBORw0K" };
+    const big = {
+      type: "base64",
+      media_type: "image/jpeg",
+      data: "A".repeat(2 * 1024 * 1024),
+    };
+    const query = wrapClaudeAgentQuery(
+      fakeQuery([
+        assistant("msg_1", {
+          type: "tool_use",
+          id: "tool_1",
+          name: "Screenshot",
+          input: {},
+        }),
+        {
+          type: "user",
+          session_id: SESSION_ID,
+          parent_tool_use_id: null,
+          message: {
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "tool_1",
+                content: [{ type: "image", source: big }],
+              },
+            ],
+          },
+        },
+        assistant("msg_2", { type: "text", text: "Two charts." }),
+        result("Two charts."),
+      ]),
+    );
+    async function* prompt() {
+      yield {
+        message: {
+          content: [
+            { type: "text", text: "Compare this" },
+            { type: "image", source: small },
+            { type: "text", text: "with this" },
+            {
+              type: "image",
+              source: { type: "url", url: "https://x.test/a.png" },
+            },
+          ],
+        },
+      };
+    }
+    await drain(query({ prompt: prompt() as never }));
+
+    const second = named("generate_content")[1];
+    const { input } = json(
+      second,
+      AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION,
+    ) as { input: unknown[] };
+    expect(input[0]).toEqual({
+      type: "message",
+      role: "user",
+      content: [
+        { type: "text", text: "Compare this" },
+        {
+          type: "image",
+          source: { type: "base64", data: "iVBORw0K" },
+          media_type: "image/png",
+        },
+        { type: "text", text: "with this" },
+        { type: "image", source: { type: "url", url: "https://x.test/a.png" } },
+      ],
+    });
+    expect(input[2]).toEqual({
+      type: "tool_result",
+      call_id: "tool_1",
+      output: [{ type: "text", text: "[image/jpeg, 1.5 MiB, not recorded]" }],
+    });
+    // The span's own input stays text.
+    expect(String(attr(second, AttributeKeys.JUDGMENT_INPUT))).not.toContain(
+      "iVBORw0K",
+    );
+  });
+
+  test("a streamed prompt still reaches the SDK without Web Crypto", async () => {
+    const crypto = Object.getOwnPropertyDescriptor(globalThis, "crypto")!;
+    Object.defineProperty(globalThis, "crypto", {
+      value: undefined,
+      configurable: true,
+    });
+    try {
+      const query = wrapClaudeAgentQuery(
+        fakeQuery([
+          assistant("msg_1", { type: "text", text: "Hi!" }),
+          result("Hi!"),
+        ]),
+      );
+      async function* prompt() {
+        yield { message: { content: "Hello" } };
+      }
+      await drain(query({ prompt: prompt() }));
+    } finally {
+      Object.defineProperty(globalThis, "crypto", crypto);
+    }
+
+    expect(
+      json(named("invoke_agent")[0], AttributeKeys.JUDGMENT_INPUT),
+    ).toEqual([{ role: "user", content: "Hello" }]);
+  });
+
+  test("a structured result is the turn's output", async () => {
+    const query = wrapClaudeAgentQuery(
+      fakeQuery([
+        assistant("msg_1", { type: "text", text: '{"answer":4}' }),
+        result('{"answer":4}', { structured_output: { answer: 4 } }),
+      ]),
+    );
+    await drain(query({ prompt: "What is 2+2?" }));
+
+    expect(
+      json(named("invoke_agent")[0], AttributeKeys.JUDGMENT_OUTPUT),
+    ).toEqual({ answer: 4 });
+  });
+
+  test("close() ends the open spans", async () => {
+    const query = wrapClaudeAgentQuery(fakeQuery(toolTurn));
+    const q = query({ prompt: "What is 2+2?" });
+    await q.next();
+    await q.next();
+    q.close();
+    await processor.forceFlush();
+
+    expect(named("invoke_agent")).toHaveLength(1);
+    expect(named("generate_content")).toHaveLength(1);
+  });
+
+  test("messages buffered after close() don't start another turn", async () => {
+    const query = wrapClaudeAgentQuery(fakeQuery(toolTurn));
+    const q = query({ prompt: "What is 2+2?" });
+    await q.next();
+    await q.next();
+    q.close();
+    while (!(await q.next()).done);
+    await processor.forceFlush();
+
+    expect(named("invoke_agent")).toHaveLength(1);
   });
 
   test("breaking out early ends the spans and still closes the query", async () => {

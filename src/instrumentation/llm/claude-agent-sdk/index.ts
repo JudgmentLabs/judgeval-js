@@ -9,6 +9,7 @@ type QueryFn = (params: {
 }) => AsyncIterable<unknown>;
 
 interface PromptMessage {
+  uuid?: string;
   message?: { content?: Content };
 }
 
@@ -17,7 +18,7 @@ type Params = {
   options?: { includePartialMessages?: boolean };
 };
 type Traced = AsyncIterable<AgentMessage> &
-  Partial<AsyncIterator<AgentMessage>>;
+  Partial<AsyncIterator<AgentMessage>> & { close?: () => void };
 
 type Step = IteratorResult<AgentMessage, unknown>;
 
@@ -70,8 +71,12 @@ async function* observePrompt(
   recorder: QueryRecorder,
 ): AsyncGenerator<PromptMessage> {
   for await (const message of prompt) {
-    recorder.prompt(message.message?.content);
-    yield message;
+    // The SDK lists each turn's prompts by uuid, so give every prompt one.
+    // Node 18 has no global Web Crypto by default; prompts then go unstamped.
+    const uuid = message.uuid ?? globalThis.crypto?.randomUUID?.();
+    const stamped = message.uuid || !uuid ? message : { ...message, uuid };
+    recorder.prompt(stamped.message?.content, stamped.uuid);
+    yield stamped;
   }
 }
 
@@ -99,6 +104,9 @@ async function* observePrompt(
  * a subagent's token usage is a lower bound. The SDK only forwards a
  * subagent's text when you set `forwardSubagentText: true`, so without it
  * the subagent's model spans show its tool calls but not its text.
+ *
+ * Images in prompts and tool results are recorded for Conversation View; a
+ * base64 image over 1 MiB is recorded as a placeholder, to keep spans small.
  *
  * The returned query keeps all its methods (`interrupt()`, `setModel()`, …).
  *
@@ -159,6 +167,17 @@ export function wrapClaudeAgentQuery<T extends QueryFn>(query: T): T {
           hide,
         );
         Object.assign(result, own);
+      }
+      // `close()` stops the query without ending the iteration.
+      if (typeof result.close === "function") {
+        const close = result.close.bind(result);
+        result.close = () => {
+          try {
+            close();
+          } finally {
+            recorder.end();
+          }
+        };
       }
     });
     return result;

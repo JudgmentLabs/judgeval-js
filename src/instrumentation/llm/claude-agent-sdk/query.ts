@@ -2,6 +2,7 @@ import { trace, type Context, type Span } from "@opentelemetry/api";
 import type {
   ConversationItem,
   ConversationJson,
+  ConversationPart,
 } from "../../../internal/api/models";
 import { AttributeKeys } from "../../../JudgmentAttributeKeys";
 import { BaseTracer } from "../../../trace/BaseTracer";
@@ -26,6 +27,8 @@ interface Block {
   tool_use_id?: string;
   content?: Content;
   is_error?: boolean | null;
+  /** An `image` block's data or URL. */
+  source?: { type: string; media_type?: string; data?: string; url?: string };
 }
 
 interface Usage {
@@ -57,6 +60,10 @@ export interface AgentMessage {
   total_cost_usd?: number;
   duration_ms?: number;
   stop_reason?: string | null;
+  /** Client uuids of the prompts a turn has consumed, on its main assistant messages. */
+  user_message_uuids?: string[];
+  /** A `result` message's output, when the query asked for JSON Schema output. */
+  structured_output?: unknown;
   /** A `user` message's structured tool result. */
   tool_use_result?: unknown;
   /** A `task_notification`'s tool call, outcome and summary. */
@@ -79,15 +86,65 @@ interface Message {
   tool_calls?: { id: string; name: string; input: unknown }[];
 }
 
+/** A message's text and images in order, kept off it so `judgment.input` stays text. */
+const partsOf = new WeakMap<Message, ConversationPart[]>();
+
+/** Larger base64 images are recorded as a placeholder, to keep spans small. */
+const MAX_IMAGE_BYTES = 1024 * 1024;
+
+function imagePart(source: Block["source"]): ConversationPart | undefined {
+  if (source?.type === "url" && source.url) {
+    return { type: "image", source: { type: "url", url: source.url } };
+  }
+  if (source?.type !== "base64" || !source.data) return undefined;
+  const bytes = Math.floor((source.data.length * 3) / 4);
+  if (bytes > MAX_IMAGE_BYTES) {
+    const mib = (bytes / (1024 * 1024)).toFixed(1);
+    return {
+      type: "text",
+      text: `[${source.media_type ?? "image"}, ${mib} MiB, not recorded]`,
+    };
+  }
+  return {
+    type: "image",
+    source: { type: "base64", data: source.data },
+    ...(source.media_type ? { media_type: source.media_type } : {}),
+  };
+}
+
+/**
+ * `message`, remembering `content`'s text and images in order for
+ * Conversation View when it has images.
+ */
+function withImages(message: Message, content: Content | undefined): Message {
+  const blocks = blocksOf(content);
+  if (!blocks.some((block) => block.type === "image")) return message;
+  partsOf.set(
+    message,
+    blocks.flatMap((block): ConversationPart[] => {
+      if (block.type === "text" && block.text) {
+        return [{ type: "text", text: block.text }];
+      }
+      const part = block.type === "image" ? imagePart(block.source) : undefined;
+      return part ? [part] : [];
+    }),
+  );
+  return message;
+}
+
 /** Messages in Judgment's conversation format. */
 function conversationItems(messages: Message[]): ConversationItem[] {
   return messages.flatMap((message): ConversationItem[] => {
+    const text = message.content
+      ? [{ type: "text" as const, text: message.content }]
+      : [];
+    const parts = partsOf.get(message) ?? text;
     if (message.role === "tool") {
       return [
         {
           type: "tool_result",
           call_id: message.tool_call_id,
-          output: [{ type: "text", text: message.content ?? "" }],
+          output: parts.length ? parts : [{ type: "text", text: "" }],
         },
       ];
     }
@@ -99,15 +156,8 @@ function conversationItems(messages: Message[]): ConversationItem[] {
         arguments: call.input as ConversationJson,
       }),
     );
-    return message.content
-      ? [
-          {
-            type: "message",
-            role: message.role,
-            content: [{ type: "text", text: message.content }],
-          },
-          ...calls,
-        ]
+    return parts.length
+      ? [{ type: "message", role: message.role, content: parts }, ...calls]
       : calls;
   });
 }
@@ -154,8 +204,15 @@ export class QueryRecorder {
   private readonly parent: Context;
   private readonly appSessionId?: string;
   private sdkSessionId?: string;
-  private prompts: { message: Message; at: Date }[] = [];
-  private turn?: { span: Span; context: Context; output?: string };
+  private prompts: { message: Message; at: Date; uuid?: string }[] = [];
+  private turn?: {
+    span: Span;
+    context: Context;
+    input: Message[];
+    output?: unknown;
+  };
+  /** The query ended; the SDK can still hand over buffered messages. */
+  private ended = false;
   private threads = new Map<string, Thread>();
   /** Open tool calls, with the subagent tool call each one runs under. */
   private tools = new Map<
@@ -179,17 +236,22 @@ export class QueryRecorder {
     )?.value;
   }
 
-  prompt(content: Content | undefined): void {
+  prompt(content: Content | undefined, uuid?: string): void {
     dontThrow("ClaudeAgentQuery.prompt", () => {
       this.prompts.push({
-        message: { role: "user", content: textOf(content) },
+        message: withImages(
+          { role: "user", content: textOf(content) },
+          content,
+        ),
         at: new Date(),
+        uuid,
       });
     });
   }
 
   record(message: AgentMessage): void {
     dontThrow("ClaudeAgentQuery.record", () => {
+      if (this.ended) return;
       const now = new Date();
       if (message.session_id && !this.sdkSessionId) {
         this.sdkSessionId = message.session_id;
@@ -209,6 +271,7 @@ export class QueryRecorder {
   /** The query ended: by finishing, failing, or being closed early. */
   end(error?: unknown): void {
     dontThrow("ClaudeAgentQuery.end", () => {
+      this.ended = true;
       const now = new Date();
       this.endTurn(now, error);
       for (const id of this.background) {
@@ -229,7 +292,11 @@ export class QueryRecorder {
       this.background.has(message.parent_tool_use_id)
         ? this.tools.get(message.parent_tool_use_id)
         : undefined;
-    const turnContext = backgroundTool?.context ?? this.ensureTurn(now);
+    const uuids = message.parent_tool_use_id
+      ? undefined
+      : message.user_message_uuids;
+    const turnContext = backgroundTool?.context ?? this.ensureTurn(now, uuids);
+    if (!backgroundTool && uuids) this.addPrompts(this.takePrompts(uuids));
     const thread = this.thread(message.parent_tool_use_id);
     const context = this.threadContext(message.parent_tool_use_id, turnContext);
     const response = message.message ?? {};
@@ -309,11 +376,12 @@ export class QueryRecorder {
         continue;
       }
       const content = textOf(block.content);
-      thread.history.push({
-        role: "tool",
-        tool_call_id: block.tool_use_id,
-        content,
-      });
+      thread.history.push(
+        withImages(
+          { role: "tool", tool_call_id: block.tool_use_id, content },
+          block.content,
+        ),
+      );
       if (backgrounded(message.tool_use_result)) {
         // The real result comes later, in a `task_notification`.
         this.background.add(block.tool_use_id);
@@ -362,7 +430,11 @@ export class QueryRecorder {
   private result(message: AgentMessage, now: Date): void {
     if (!this.turn) this.ensureTurn(now);
     const span = this.turn!.span;
-    if (typeof message.result === "string") this.turn!.output = message.result;
+    if (message.structured_output !== undefined) {
+      this.turn!.output = message.structured_output;
+    } else if (typeof message.result === "string") {
+      this.turn!.output = message.result;
+    }
     BaseTracer.setAttributes(
       {
         "claude_agent_sdk.result_subtype": message.subtype,
@@ -385,20 +457,34 @@ export class QueryRecorder {
   }
 
   /** Start the turn if this is its first message, and return its context. */
-  private ensureTurn(now: Date): Context {
+  private ensureTurn(now: Date, uuids?: string[]): Context {
     if (this.turn) return this.turn.context;
-    const prompts = this.prompts.splice(0);
+    // The SDK reads a streamed prompt ahead. A turn runs the prompts it names,
+    // or else the next one.
+    let prompts = this.takePrompts(uuids);
+    if (!prompts.length) prompts = this.prompts.splice(0, 1);
     const start = prompts[0]?.at ?? now;
     const span = this.startSpan("invoke_agent", "agent", start, this.parent);
-    BaseTracer.setInput(
-      prompts.map((p) => p.message),
-      span,
-    );
-    this.turn = { span, context: trace.setSpan(this.parent, span) };
-    const main = this.thread(null);
-    main.history.push(...prompts.map((p) => p.message));
-    main.nextStart = start;
+    this.turn = { span, context: trace.setSpan(this.parent, span), input: [] };
+    this.addPrompts(prompts);
+    this.thread(null).nextStart = start;
     return this.turn.context;
+  }
+
+  /** The queued prompts among `uuids`. */
+  private takePrompts(uuids: string[] | undefined) {
+    const taken = this.prompts.filter((p) => p.uuid && uuids?.includes(p.uuid));
+    this.prompts = this.prompts.filter((p) => !taken.includes(p));
+    return taken;
+  }
+
+  /** Add prompts the turn consumed to its input and the conversation. */
+  private addPrompts(prompts: { message: Message }[]): void {
+    if (!this.turn || !prompts.length) return;
+    const messages = prompts.map((p) => p.message);
+    this.turn.input.push(...messages);
+    this.thread(null).history.push(...messages);
+    BaseTracer.setInput(this.turn.input, this.turn.span);
   }
 
   /** Ends the open turn, and fails the tool calls that never got a result. */
