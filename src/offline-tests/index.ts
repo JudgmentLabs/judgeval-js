@@ -6,6 +6,5 @@ export type {
   OfflineScorerData,
   OfflineExampleResult,
   OfflineTestResult,
-  AgentFunction,
   PassConditionFn,
 } from "./types";

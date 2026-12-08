@@ -9,7 +9,6 @@ import { JudgmentApiClient } from "../internal/api";
 import { Tracer as WorkerTracer } from "../workers/Tracer";
 import { WorkerTracerProvider } from "../workers/WorkerTracerProvider";
 import { JudgmentTracerProvider } from "./JudgmentTracerProvider";
-import { OfflineTracer } from "./OfflineTracer";
 import { setTraceRuntime } from "./runtime";
 import { Tracer } from "./Tracer";
 
@@ -56,32 +55,6 @@ describe("deployment environment resource attribute", () => {
       apiUrl: "https://api.test",
       environment: "staging",
       setActive: false,
-      spanProcessors: [processor],
-    });
-
-    try {
-      tracer._tracerProvider
-        .getTracer("resource-test")
-        .startSpan("resource-test");
-      expectStandardEnvironment(processor);
-    } finally {
-      JudgmentTracerProvider.getInstance().deregister(tracer);
-      await tracer._tracerProvider.shutdown();
-      resolveSpy.mockRestore();
-    }
-  });
-
-  test("uses deployment.environment.name in the offline tracer", async () => {
-    const resolveSpy = mockProjectResolution();
-    const processor = new ResourceCaptureProcessor();
-    const tracer = await OfflineTracer.create({
-      projectName: "offline-resource-test",
-      apiKey: "key",
-      organizationId: "org",
-      apiUrl: "https://api.test",
-      environment: "staging",
-      setActive: false,
-      dataset: [],
       spanProcessors: [processor],
     });
 
