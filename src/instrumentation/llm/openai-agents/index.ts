@@ -159,6 +159,16 @@ const SPAN_TYPES: Record<
         }[];
         if (completion?.usage) recordChatUsage(span, completion.usage);
       },
+      conversation: () => {
+        const [completion] = (d.output ?? []) as {
+          choices?: { message?: Item }[];
+        }[];
+        const reply = completion?.choices?.[0]?.message;
+        return {
+          input: ((d.input ?? []) as Item[]).flatMap(chatItems),
+          output: reply ? chatItems(reply) : [],
+        };
+      },
     }),
   },
 };
@@ -231,6 +241,39 @@ function responseItem(item: Item): ConversationItem {
         data: item as ConversationJson,
       };
   }
+}
+
+/** One Chat Completions message in Judgment's conversation format. */
+function chatItems(message: Item): ConversationItem[] {
+  if (message.role === "tool") {
+    return [
+      {
+        type: "tool_result",
+        call_id: message.tool_call_id as string | undefined,
+        output: parts(message.content ?? ""),
+      },
+    ];
+  }
+  const items: ConversationItem[] = message.content
+    ? [
+        {
+          type: "message",
+          role:
+            message.role === "developer" ? "system" : (message.role as "user"),
+          content: parts(message.content),
+        },
+      ]
+    : [];
+  for (const call of (message.tool_calls ?? []) as Item[]) {
+    const fn = (call.function ?? {}) as Item;
+    items.push({
+      type: "tool_call",
+      call_id: call.id as string | undefined,
+      name: fn.name as string,
+      arguments: parseArguments(fn.arguments),
+    });
+  }
+  return items;
 }
 
 function responseItems(value: unknown): ConversationItem[] {
@@ -465,9 +508,11 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
         if (agentsSpan.error) {
           const error = sdkError(agentsSpan.error);
           BaseTracer.setError(error, span);
-          // A failed top-level span (the task, or the agent when the SDK makes
-          // no task spans) is a failed run; a nested run's failure isn't.
-          if (!agentsSpan.parentId && root) {
+          // The SDK marks a failed run's task and agent spans with this; a
+          // nested run's failure, or a max-turns error a handler recovered
+          // from, isn't the run failing.
+          const runFailed = agentsSpan.error.message === "Error in agent run";
+          if (runFailed && !agentsSpan.parentId && root) {
             BaseTracer.setError(error, root.span);
           }
         }
