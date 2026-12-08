@@ -54,6 +54,21 @@ export class JudgmentApi {
     );
   }
 
+  /** Cancel an eval backfill (`POST /v1/projects/{projectId}/eval-backfills/{runId}/cancel`). */
+  cancelEvalBackfill(
+    ...init: Init<
+      "/v1/projects/{projectId}/eval-backfills/{runId}/cancel",
+      "post"
+    >
+  ) {
+    return ok(
+      this.client.POST(
+        "/v1/projects/{projectId}/eval-backfills/{runId}/cancel",
+        ...init,
+      ),
+    );
+  }
+
   /** Cancel test run (`POST /v1/projects/{projectId}/test-runs/{testRunId}/cancel`). */
   cancelTestRun(
     ...init: Init<
@@ -251,7 +266,9 @@ export class JudgmentApi {
     return ok(this.client.GET("/v1/sql/schema", ...init));
   }
 
-  /** Evaluate recent traces (`POST /v1/projects/{projectId}/traces/evaluate-all`). */
+  /** Evaluate recent traces (`POST /v1/projects/{projectId}/traces/evaluate-all`).
+   * @deprecated Use the eval backfill endpoints (`previewEvalBackfill` and `startEvalBackfill`) to score a time window, including sessions and conversations.
+   */
   evaluateAllTraces(
     ...init: Init<"/v1/projects/{projectId}/traces/evaluate-all", "post">
   ) {
@@ -260,7 +277,9 @@ export class JudgmentApi {
     );
   }
 
-  /** Evaluate stored traces (`POST /v1/projects/{projectId}/traces/evaluate`). */
+  /** Evaluate stored traces (`POST /v1/projects/{projectId}/traces/evaluate`).
+   * @deprecated Use the eval backfill endpoints (`previewEvalBackfill` and `startEvalBackfill`) to score a time window, including sessions and conversations.
+   */
   evaluateTraces(
     ...init: Init<"/v1/projects/{projectId}/traces/evaluate", "post">
   ) {
@@ -291,6 +310,18 @@ export class JudgmentApi {
     return ok(
       this.client.GET(
         "/v1/projects/{projectId}/datasets/{datasetIdentifier}/page",
+        ...init,
+      ),
+    );
+  }
+
+  /** Get an eval backfill (`GET /v1/projects/{projectId}/eval-backfills/{runId}`). */
+  getEvalBackfill(
+    ...init: Init<"/v1/projects/{projectId}/eval-backfills/{runId}", "get">
+  ) {
+    return ok(
+      this.client.GET(
+        "/v1/projects/{projectId}/eval-backfills/{runId}",
         ...init,
       ),
     );
@@ -561,6 +592,18 @@ export class JudgmentApi {
     );
   }
 
+  /** Preview an eval backfill (`POST /v1/projects/{projectId}/eval-backfills/preview`). */
+  previewEvalBackfill(
+    ...init: Init<"/v1/projects/{projectId}/eval-backfills/preview", "post">
+  ) {
+    return ok(
+      this.client.POST(
+        "/v1/projects/{projectId}/eval-backfills/preview",
+        ...init,
+      ),
+    );
+  }
+
   /** Publish the draft as the next version (`POST /v1/projects/{projectId}/test-suites/{testSuiteId}/publish`). */
   publishTestSuite(
     ...init: Init<
@@ -734,6 +777,15 @@ export class JudgmentApi {
   /** Run a tenant-scoped virtual SQL query (`POST /v1/projects/{projectId}/sql`). */
   sqlQuery(...init: Init<"/v1/projects/{projectId}/sql", "post">) {
     return ok(this.client.POST("/v1/projects/{projectId}/sql", ...init));
+  }
+
+  /** Start an eval backfill (`POST /v1/projects/{projectId}/eval-backfills`). */
+  startEvalBackfill(
+    ...init: Init<"/v1/projects/{projectId}/eval-backfills", "post">
+  ) {
+    return ok(
+      this.client.POST("/v1/projects/{projectId}/eval-backfills", ...init),
+    );
   }
 
   /** Start a test run (`POST /v1/projects/{projectId}/test-suites/{testSuiteId}/runs`). */
