@@ -1,0 +1,484 @@
+import { trace, type Context, type Span } from "@opentelemetry/api";
+import type { CompletionUsage } from "openai/resources/completions";
+import type { ResponseUsage } from "openai/resources/responses/responses";
+import { AttributeKeys } from "../../../JudgmentAttributeKeys";
+import { BaseTracer } from "../../../trace/BaseTracer";
+import { createBaggage, getBaggage, setBaggage } from "../../../trace/baggage";
+import { getTraceRuntime } from "../../../trace/runtime";
+import { dontThrow } from "../../../utils/dont-throw";
+import type {
+  ConversationItem,
+  ConversationJson,
+  ConversationPart,
+} from "../../../internal/api/models";
+import { recordUsage } from "../openai/responses";
+import { recordChatUsage } from "../openai/utils";
+
+/*
+ * Structural types for the parts of `@openai/agents` traces and spans we read.
+ * Kept local so judgeval's public types don't depend on the SDK.
+ */
+
+interface AgentsTrace {
+  traceId: string;
+  name: string;
+  groupId: string | null;
+}
+
+interface SpanData {
+  type: string;
+  name?: string;
+  // function, and generation
+  input?: unknown;
+  output?: unknown;
+  // generation
+  model?: string;
+  // response
+  _input?: unknown;
+  _response?: {
+    model?: string;
+    instructions?: unknown;
+    output?: unknown;
+    usage?: ResponseUsage;
+  };
+  // handoff
+  from_agent?: string;
+  to_agent?: string;
+  // turn
+  turn?: number;
+}
+
+interface AgentsSpan {
+  traceId: string;
+  spanId: string;
+  parentId: string | null;
+  spanData: SpanData;
+  startedAt: string | null;
+  endedAt: string | null;
+  error: { message: string; data?: { error?: unknown } } | null;
+}
+
+/** The `TracingProcessor` interface of `@openai/agents`. */
+export interface JudgmentTracingProcessor {
+  onTraceStart(trace: AgentsTrace): Promise<void>;
+  onTraceEnd(trace: AgentsTrace): Promise<void>;
+  onSpanStart(span: AgentsSpan): Promise<void>;
+  onSpanEnd(span: AgentsSpan): Promise<void>;
+  shutdown(timeout?: number): Promise<void>;
+  forceFlush(): Promise<void>;
+}
+
+interface OpenSpan {
+  span: Span;
+  context: Context;
+}
+
+/** A root or agent span: it takes its first model call's input and last one's output. */
+interface Root extends OpenSpan {
+  input?: unknown;
+  output?: unknown;
+}
+
+interface Open extends Root {
+  traceId: string;
+  sdkSpan: AgentsSpan;
+  /** The agent span this span runs under, or is. */
+  agent?: Root;
+}
+
+/** What a model call recorded, from either kind of model span. */
+interface ModelCall {
+  model?: string;
+  input?: unknown;
+  output?: unknown;
+  recordUsage(span: Span): void;
+  /** The call in Judgment's conversation format, when the API's is known. */
+  conversation?(): { input: ConversationItem[]; output: ConversationItem[] };
+}
+
+/** Span name, Judgment span kind and, for model spans, the call, per SDK span type. */
+const SPAN_TYPES: Record<
+  string,
+  {
+    name(data: SpanData): string;
+    kind: string;
+    call?(data: SpanData): ModelCall;
+  }
+> = {
+  agent: { name: (d) => `invoke_agent ${d.name}`, kind: "agent" },
+  function: { name: (d) => `execute_tool ${d.name}`, kind: "tool" },
+  handoff: {
+    name: (d) => `handoff ${d.from_agent} -> ${d.to_agent}`,
+    kind: "span",
+  },
+  turn: { name: (d) => `turn ${d.turn}`, kind: "span" },
+  // The Responses API model.
+  response: {
+    name: () => "generate_content",
+    kind: "llm",
+    call: (d) => ({
+      model: d._response?.model,
+      input: d._input,
+      output: d._response?.output,
+      recordUsage: (span) => {
+        if (d._response?.usage) recordUsage(span, d._response.usage);
+      },
+      conversation: () => ({
+        input: [
+          // Responses agents send their instructions apart from the input.
+          ...(typeof d._response?.instructions === "string"
+            ? responseItems([
+                { role: "system", content: d._response.instructions },
+              ])
+            : []),
+          ...responseItems(d._input),
+        ],
+        output: responseItems(d._response?.output),
+      }),
+    }),
+  },
+  // Other models, such as Chat Completions: `output` holds the raw completion.
+  generation: {
+    name: () => "generate_content",
+    kind: "llm",
+    call: (d) => ({
+      model: d.model,
+      input: d.input,
+      output: d.output,
+      recordUsage: (span) => {
+        const [completion] = (d.output ?? []) as {
+          usage?: CompletionUsage;
+        }[];
+        if (completion?.usage) recordChatUsage(span, completion.usage);
+      },
+      conversation: () => {
+        const [completion] = (d.output ?? []) as {
+          choices?: { message?: Item }[];
+        }[];
+        const reply = completion?.choices?.[0]?.message;
+        return {
+          input: ((d.input ?? []) as Item[]).flatMap(chatItems),
+          output: reply ? chatItems(reply) : [],
+        };
+      },
+    }),
+  },
+};
+
+type Item = Record<string, unknown>;
+
+const textPart = (text: string): ConversationPart => ({ type: "text", text });
+
+/** A message's or tool output's content: a string, or a list of parts. */
+function parts(content: unknown): ConversationPart[] {
+  if (typeof content === "string") return [textPart(content)];
+  const list = Array.isArray(content) ? (content as Item[]) : [content as Item];
+  return list.map((part) =>
+    typeof part?.text === "string"
+      ? textPart(part.text)
+      : {
+          type: "custom",
+          kind: `openai:${String(part?.type)}`,
+          data: part as ConversationJson,
+        },
+  );
+}
+
+const parseArguments = (args: unknown): ConversationJson => {
+  try {
+    return typeof args === "string"
+      ? JSON.parse(args)
+      : (args as ConversationJson);
+  } catch {
+    return args as string;
+  }
+};
+
+/**
+ * One Responses input or output item in Judgment's conversation format. Takes
+ * the API's items and the Agents SDK's own (`callId`, `function_call_result`).
+ */
+function responseItem(item: Item): ConversationItem {
+  const callId = (item.call_id ?? item.callId) as string | undefined;
+  switch (item.type ?? "message") {
+    case "message":
+      return {
+        type: "message",
+        role: item.role === "developer" ? "system" : (item.role as "user"),
+        content: parts(item.content),
+      };
+    case "function_call":
+      return {
+        type: "tool_call",
+        call_id: callId,
+        name: item.name as string,
+        arguments: parseArguments(item.arguments),
+      };
+    case "function_call_output":
+    case "function_call_result":
+      return {
+        type: "tool_result",
+        call_id: callId,
+        output: parts(item.output),
+      };
+    case "reasoning":
+      return {
+        type: "reasoning",
+        text: ((item.summary ?? []) as Item[]).map((s) => s.text).join("\n"),
+      };
+    default:
+      return {
+        type: "custom",
+        kind: `openai:${String(item.type)}`,
+        data: item as ConversationJson,
+      };
+  }
+}
+
+/** One Chat Completions message in Judgment's conversation format. */
+function chatItems(message: Item): ConversationItem[] {
+  if (message.role === "tool") {
+    return [
+      {
+        type: "tool_result",
+        call_id: message.tool_call_id as string | undefined,
+        output: parts(message.content ?? ""),
+      },
+    ];
+  }
+  const items: ConversationItem[] = message.content
+    ? [
+        {
+          type: "message",
+          role:
+            message.role === "developer" ? "system" : (message.role as "user"),
+          content: parts(message.content),
+        },
+      ]
+    : [];
+  for (const call of (message.tool_calls ?? []) as Item[]) {
+    const fn = (call.function ?? {}) as Item;
+    items.push({
+      type: "tool_call",
+      call_id: call.id as string | undefined,
+      name: fn.name as string,
+      arguments: parseArguments(fn.arguments),
+    });
+  }
+  return items;
+}
+
+function responseItems(value: unknown): ConversationItem[] {
+  if (typeof value === "string") {
+    return [{ type: "message", role: "user", content: [textPart(value)] }];
+  }
+  return Array.isArray(value) ? (value as Item[]).map(responseItem) : [];
+}
+
+function describe(data: SpanData): { name: string; kind: string } {
+  const known = SPAN_TYPES[data.type];
+  if (known) return { name: known.name(data), kind: known.kind };
+  return {
+    name: data.name ? `${data.type} ${data.name}` : data.type,
+    kind: "span",
+  };
+}
+
+/** The SDK's error, preferring the tool's own error text when it records one. */
+function sdkError(error: NonNullable<AgentsSpan["error"]>): Error {
+  const detail = error.data?.error;
+  return new Error(typeof detail === "string" ? detail : error.message);
+}
+
+// The SDK awaits each handler; they all finish synchronously.
+const resolved = Promise.resolve();
+
+/**
+ * Create a tracing processor that sends `@openai/agents` runs to Judgment.
+ * Register it with the Agents SDK after `Tracer.init`.
+ *
+ * Each SDK trace becomes a root span (named after the workflow), with an
+ * `invoke_agent` span per agent, a `generate_content` span per model call
+ * (model and token usage) and an `execute_tool` span per tool call. Failed
+ * tools are marked as errors, and so is the root when the run fails. The root
+ * records the first model call's input and the last one's output.
+ *
+ * Spans carry the trace's `groupId` as their Judgment session ID, unless the
+ * active trace already has one set with `Tracer.setSessionId`, and as their
+ * conversation ID (the SDK trace ID when there's no group). A run inside
+ * `Tracer.observe` nests under the observed span. Spans you create inside a
+ * tool (with `Tracer.observe` or a `wrapOpenAI` client) don't nest under the
+ * tool's span.
+ *
+ * Model inputs, outputs and usage are only recorded when the SDK includes
+ * sensitive data in traces (its default). Don't also wrap the model's OpenAI
+ * client with `wrapOpenAI`, or each model call is recorded twice.
+ *
+ * @example
+ * ```typescript
+ * import { addTraceProcessor } from "@openai/agents";
+ * import { Tracer, judgmentTracingProcessor } from "judgeval";
+ *
+ * await Tracer.init({ projectName: "my-agent" });
+ * addTraceProcessor(judgmentTracingProcessor());
+ * ```
+ *
+ * `addTraceProcessor` keeps the SDK's export to the OpenAI dashboard; use
+ * `setTraceProcessors([judgmentTracingProcessor()])` to send traces only to
+ * Judgment.
+ */
+export function judgmentTracingProcessor(): JudgmentTracingProcessor {
+  const roots = new Map<string, Root>();
+  const spans = new Map<string, Open>();
+
+  // The SDK calls the processor as spans start and end, so the tracer's own
+  // clock times them; the SDK's timestamps are whole milliseconds.
+  const start = (name: string, kind: string, parent: Context): OpenSpan => {
+    const span = BaseTracer.getOTELTracer().startSpan(name, {}, parent);
+    BaseTracer.setSpanKind(kind, span);
+    return { span, context: trace.setSpan(parent, span) };
+  };
+
+  const startRoot = (traceId: string, name: string, groupId: string | null) => {
+    const current = getTraceRuntime().getCurrentContext();
+    let baggage = getBaggage(current) ?? createBaggage();
+    // A session ID the app set on the trace wins over the SDK's group ID.
+    // Baggage carries these onto every span of the run.
+    if (groupId && !baggage.getEntry(AttributeKeys.JUDGMENT_SESSION_ID)) {
+      baggage = baggage.setEntry(AttributeKeys.JUDGMENT_SESSION_ID, {
+        value: groupId,
+      });
+    }
+    // One message history per group, or per run without one.
+    baggage = baggage.setEntry(AttributeKeys.GEN_AI_CONVERSATION_ID, {
+      value: groupId ?? traceId,
+    });
+    const parent = setBaggage(current, baggage);
+    const root = start(name, "agent", parent);
+    roots.set(traceId, root);
+    return root;
+  };
+
+  const endRoot = (traceId: string) => {
+    const root = roots.get(traceId);
+    if (!root) return;
+    roots.delete(traceId);
+    // Close spans the SDK never ended, so the trace isn't left open.
+    for (const [id, open] of spans) {
+      if (open.traceId !== traceId) continue;
+      // An ended span's callback can still be on its way, behind a slower processor.
+      if (open.sdkSpan.endedAt) continue;
+      open.span.end();
+      spans.delete(id);
+    }
+    endWithIO(root);
+  };
+
+  const endWithIO = (open: Root) => {
+    if (open.input !== undefined) BaseTracer.setInput(open.input, open.span);
+    if (open.output !== undefined) BaseTracer.setOutput(open.output, open.span);
+    open.span.end();
+  };
+
+  const recordModelCall = (span: Span, call: ModelCall, owners: Root[]) => {
+    BaseTracer.setInput(call.input, span);
+    BaseTracer.setOutput(call.output, span);
+    BaseTracer.recordLLMMetadata(
+      { model: call.model, provider: "openai" },
+      span,
+    );
+    call.recordUsage(span);
+    const conversation = call.conversation?.();
+    if (conversation) {
+      BaseTracer.setConversationObservation(
+        { model: call.model, ...conversation },
+        span,
+      );
+    }
+    for (const owner of owners) {
+      owner.input ??= call.input;
+      if (call.output !== undefined) owner.output = call.output;
+    }
+  };
+
+  return {
+    onTraceStart: (agentsTrace) => {
+      dontThrow("judgmentTracingProcessor.onTraceStart", () => {
+        startRoot(agentsTrace.traceId, agentsTrace.name, agentsTrace.groupId);
+      });
+      return resolved;
+    },
+
+    onTraceEnd: (agentsTrace) => {
+      dontThrow("judgmentTracingProcessor.onTraceEnd", () => {
+        endRoot(agentsTrace.traceId);
+      });
+      return resolved;
+    },
+
+    onSpanStart: (agentsSpan) => {
+      dontThrow("judgmentTracingProcessor.onSpanStart", () => {
+        // The processor may have been added after the trace started.
+        const root =
+          roots.get(agentsSpan.traceId) ??
+          startRoot(agentsSpan.traceId, "Agent workflow", null);
+        const parent =
+          (agentsSpan.parentId && spans.get(agentsSpan.parentId)) || undefined;
+        const { name, kind } = describe(agentsSpan.spanData);
+        const open: Open = {
+          ...start(name, kind, (parent ?? root).context),
+          traceId: agentsSpan.traceId,
+          sdkSpan: agentsSpan,
+        };
+        open.agent =
+          agentsSpan.spanData.type === "agent" ? open : parent?.agent;
+        spans.set(agentsSpan.spanId, open);
+      });
+      return resolved;
+    },
+
+    onSpanEnd: (agentsSpan) => {
+      dontThrow("judgmentTracingProcessor.onSpanEnd", () => {
+        const open = spans.get(agentsSpan.spanId);
+        if (!open) return;
+        spans.delete(agentsSpan.spanId);
+        const { span, agent } = open;
+        const data = agentsSpan.spanData;
+        const root = roots.get(agentsSpan.traceId);
+
+        // Some fields, like a handoff's target agent, are only set by the end.
+        span.updateName(describe(data).name);
+        const call = SPAN_TYPES[data.type]?.call?.(data);
+        if (call) {
+          recordModelCall(
+            span,
+            call,
+            [root, agent].filter((o): o is Root => o !== undefined),
+          );
+        }
+        if (data.type === "function") {
+          BaseTracer.setInput(data.input, span);
+          BaseTracer.setOutput(data.output, span);
+        }
+        if (agentsSpan.error) {
+          const error = sdkError(agentsSpan.error);
+          BaseTracer.setError(error, span);
+          // The SDK marks a failed run's task and agent spans with this; a
+          // nested run's failure, or a max-turns error a handler recovered
+          // from, isn't the run failing.
+          const runFailed = agentsSpan.error.message === "Error in agent run";
+          if (runFailed && !agentsSpan.parentId && root) {
+            BaseTracer.setError(error, root.span);
+          }
+        }
+        if (data.type === "agent") endWithIO(open);
+        else span.end();
+      });
+      return resolved;
+    },
+
+    // The SDK calls `shutdown` before the process exits.
+    shutdown: () => BaseTracer.forceFlush(),
+    forceFlush: () => BaseTracer.forceFlush(),
+  };
+}
