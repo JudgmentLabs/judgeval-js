@@ -7,7 +7,7 @@ import { promisify } from "util";
 
 const execAsync = promisify(exec);
 const minify = !process.argv.includes("--dev");
-const external = ["@opentelemetry/*", "async_hooks", "node:async_hooks"];
+const external = ["@opentelemetry/*", "async_hooks", "node:*"];
 
 const configs = [
   {
@@ -38,17 +38,6 @@ await Promise.all(
       target: config.target,
       format: config.format,
       external,
-      plugins: [
-        {
-          name: "external-node-async-hooks",
-          setup(b) {
-            b.onResolve({ filter: /^node:async_hooks$/ }, (args) => ({
-              path: args.path,
-              external: true,
-            }));
-          },
-        },
-      ],
       minify,
       sourcemap: minify ? "linked" : "inline",
       naming: { entry: config.naming },
