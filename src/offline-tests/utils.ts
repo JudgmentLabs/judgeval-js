@@ -155,11 +155,16 @@ export function assertAllPassed(outcome: OfflineTestResult): void {
 }
 
 /** Print a header for a starting run. */
-export function displayStart(configName: string, projectName: string): void {
+export function displayStart(
+  configName: string,
+  projectName: string,
+  exampleCount: number,
+): void {
   console.log();
   console.log(pc.bold(pc.cyan("Starting Offline Test")));
   console.log(`${pc.dim("Config:")} ${configName}`);
   console.log(`${pc.dim("Project:")} ${projectName}`);
+  console.log(`${pc.dim("Examples:")} ${exampleCount}`);
   console.log();
 }
 
