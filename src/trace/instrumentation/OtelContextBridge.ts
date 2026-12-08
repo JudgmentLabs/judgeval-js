@@ -3,7 +3,7 @@ import {
   context as otelContext,
   type Context,
 } from "@opentelemetry/api";
-import { AsyncLocalStorage } from "async_hooks";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 type OTelContextApi = typeof otelContext;
 

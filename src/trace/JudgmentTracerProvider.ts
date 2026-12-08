@@ -13,7 +13,7 @@ import {
   registerInstrumentations,
   type Instrumentation,
 } from "@opentelemetry/instrumentation";
-import { AsyncLocalStorage } from "async_hooks";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Logger } from "../utils/logger";
 import type { BaseTracer } from "./BaseTracer";
 import {
