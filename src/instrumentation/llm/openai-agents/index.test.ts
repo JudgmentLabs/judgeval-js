@@ -7,6 +7,7 @@ import {
   setTraceProcessors,
   setTracingDisabled,
   tool,
+  withCustomSpan,
   withTrace,
 } from "@openai/agents";
 import { SpanStatusCode } from "@opentelemetry/api";
@@ -316,6 +317,154 @@ test("nests under an observed span and uses the trace's group ID as session ID",
   ).toBe("conv_1");
 });
 
+test("nests spans created inside a tool under the tool's span", async () => {
+  fakeOpenAI([callWeather, reply]);
+  const fetchForecast = BaseTracer.observe(() => Promise.resolve("sunny"), {
+    spanName: "fetch_forecast",
+  });
+  const lookup = BaseTracer.observe(() => fetchForecast(), {
+    spanName: "lookup",
+  });
+  // The tool's span, not the observed caller's, must parent `lookup`.
+  await BaseTracer.observe(() => run(weatherAgent(lookup), "Weather?"))();
+  await settle();
+
+  const tool = named("execute_tool get_weather");
+  expect(parentOf(named("lookup"))).toBe(tool.spanContext().spanId);
+  expect(parentOf(named("fetch_forecast"))).toBe(
+    named("lookup").spanContext().spanId,
+  );
+});
+
+test("tool spans still nest after another processor is created", async () => {
+  fakeOpenAI([callWeather, reply]);
+  judgmentTracingProcessor(); // created, never registered
+  const lookup = BaseTracer.observe(() => Promise.resolve("sunny"), {
+    spanName: "lookup",
+  });
+  await run(weatherAgent(lookup), "Weather?");
+  await settle();
+
+  expect(parentOf(named("lookup"))).toBe(
+    named("execute_tool get_weather").spanContext().spanId,
+  );
+});
+
+/**
+ * Register a processor ahead of Judgment's that holds the start callbacks of
+ * these span types until `release` is called and its promise awaited.
+ */
+function holdStarts(types: string[]) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const slow = {
+    onTraceStart: () => Promise.resolve(),
+    onTraceEnd: () => Promise.resolve(),
+    onSpanEnd: () => Promise.resolve(),
+    onSpanStart: (span: { spanData: { type: string } }) =>
+      types.includes(span.spanData.type) ? held : Promise.resolve(),
+    shutdown: () => Promise.resolve(),
+    forceFlush: () => Promise.resolve(),
+  };
+  setTraceProcessors([slow as never, judgmentTracingProcessor()]);
+  return () => {
+    release();
+    return held;
+  };
+}
+
+test("tool spans nest even when a slower processor delays the span start", async () => {
+  fakeOpenAI([callWeather, reply]);
+  const release = holdStarts(["function"]);
+  const started: string[] = [];
+  const onStart = processor.onStart.bind(processor);
+  processor.onStart = (span, ctx) => {
+    started.push(span.name);
+    onStart(span, ctx);
+  };
+  const lookup = BaseTracer.observe(() => Promise.resolve("sunny"), {
+    spanName: "lookup",
+  });
+  await run(weatherAgent(lookup), "Weather?");
+  await settle();
+  // The tool's start arrives only after the tool and the trace have ended.
+  await release();
+  await settle();
+
+  expect(parentOf(named("lookup"))).toBe(
+    named("execute_tool get_weather").spanContext().spanId,
+  );
+  // It doesn't open the tool's span, or a root for it, a second time.
+  expect(started.filter((n) => n === "execute_tool get_weather")).toHaveLength(
+    1,
+  );
+  expect(started.filter((n) => n === "Agent workflow")).toHaveLength(1);
+});
+
+test("an SDK span opened inside a tool keeps the tool's session ID", async () => {
+  fakeOpenAI([callWeather, reply]);
+  const observeForecast = BaseTracer.observe(() => Promise.resolve("sunny"), {
+    spanName: "fetch_forecast",
+  });
+  await run(
+    weatherAgent(() => {
+      BaseTracer.setSessionId("tool-session");
+      return withCustomSpan(observeForecast, { data: { name: "forecast" } });
+    }),
+    "Weather?",
+  );
+  await settle();
+
+  const custom = named("custom forecast");
+  expect(parentOf(custom)).toBe(
+    named("execute_tool get_weather").spanContext().spanId,
+  );
+  expect(attr(custom, AttributeKeys.JUDGMENT_SESSION_ID)).toBe("tool-session");
+  expect(attr(named("fetch_forecast"), AttributeKeys.JUDGMENT_SESSION_ID)).toBe(
+    "tool-session",
+  );
+});
+
+test("records a span whose start arrives after its end", async () => {
+  const release = holdStarts(["custom"]);
+  await withTrace("Workflow", () =>
+    withCustomSpan(() => Promise.resolve("done"), {
+      data: { name: "fast_step" },
+    }),
+  );
+  await release();
+  await settle();
+
+  expect(parentOf(named("custom fast_step"))).toBe(
+    named("Workflow").spanContext().spanId,
+  );
+  expect(
+    exporter.getFinishedSpans().filter((s) => s.name === "custom fast_step"),
+  ).toHaveLength(1);
+});
+
+test("a span opened inside a tool whose start is delayed nests under the tool", async () => {
+  fakeOpenAI([callWeather, reply]);
+  const release = holdStarts(["function", "custom"]);
+  const fetchForecast = BaseTracer.observe(() => Promise.resolve("sunny"), {
+    spanName: "fetch_forecast",
+  });
+  await run(
+    weatherAgent(() =>
+      withCustomSpan(fetchForecast, { data: { name: "forecast" } }),
+    ),
+    "Weather?",
+  );
+  await release();
+  await settle();
+
+  const custom = named("custom forecast");
+  expect(parentOf(custom)).toBe(
+    named("execute_tool get_weather").spanContext().spanId,
+  );
+  expect(parentOf(named("fetch_forecast"))).toBe(custom.spanContext().spanId);
+});
+
 test("never throws into the SDK, even before Tracer.init", async () => {
   cleanup();
   fakeOpenAI([reply]);
@@ -443,7 +592,7 @@ function sdkSpan(
   spanId: string,
   parentId: string | null,
   spanData: { type: string; [key: string]: unknown },
-  fields: { endedAt?: string; error?: { message: string } } = {},
+  fields: { error?: { message: string } } = {},
 ) {
   return {
     traceId: "trace_1",
@@ -451,7 +600,7 @@ function sdkSpan(
     parentId,
     spanData,
     startedAt: null,
-    endedAt: fields.endedAt ?? null,
+    endedAt: null as string | null,
     error: fields.error ?? null,
   };
 }
@@ -486,10 +635,10 @@ test("a span's end that arrives after its trace's still records its data", async
     "tool",
     null,
     { type: "function", name: "get_weather", input: "Paris", output: "sunny" },
-    { endedAt: "2026-01-01T00:00:00.000Z" },
   );
   await p.onTraceStart(sdkTrace);
   await p.onSpanStart(tool);
+  tool.endedAt = "2026-01-01T00:00:00.000Z";
   // Another processor held up the span's end callback.
   await p.onTraceEnd(sdkTrace);
   await p.onSpanEnd(tool);

@@ -1,10 +1,18 @@
-import { trace, type Context, type Span } from "@opentelemetry/api";
+import {
+  createContextKey,
+  trace,
+  type Context,
+  type Span,
+} from "@opentelemetry/api";
 import type { CompletionUsage } from "openai/resources/completions";
 import type { ResponseUsage } from "openai/resources/responses/responses";
 import { AttributeKeys } from "../../../JudgmentAttributeKeys";
 import { BaseTracer } from "../../../trace/BaseTracer";
 import { createBaggage, getBaggage, setBaggage } from "../../../trace/baggage";
-import { getTraceRuntime } from "../../../trace/runtime";
+import {
+  getTraceRuntime,
+  setCurrentContextRefiner,
+} from "../../../trace/runtime";
 import { dontThrow } from "../../../utils/dont-throw";
 import type {
   ConversationItem,
@@ -56,6 +64,8 @@ interface AgentsSpan {
   startedAt: string | null;
   endedAt: string | null;
   error: { message: string; data?: { error?: unknown } } | null;
+  /** The span that was current before this one, in the SDK's span stack. */
+  previousSpan?: AgentsSpan;
 }
 
 /** The `TracingProcessor` interface of `@openai/agents`. */
@@ -290,6 +300,31 @@ function sdkError(error: NonNullable<AgentsSpan["error"]>): Error {
   return new Error(typeof detail === "string" ? detail : error.message);
 }
 
+/** The ID of the SDK span a context was opened under. */
+const AGENTS_SPAN_ID = createContextKey("judgeval.openai_agents.span_id");
+
+/** The SDK's current span, which it keeps in its own async-local storage. */
+function currentAgentsSpan(): AgentsSpan | undefined {
+  const provider = (globalThis as Record<symbol, unknown>)[
+    Symbol.for("openai.agents.core.traceProvider")
+  ] as { getCurrentSpan?(): AgentsSpan | null } | undefined;
+  return provider?.getCurrentSpan?.() ?? undefined;
+}
+
+/**
+ * Judgment's spans for open SDK traces and spans, shared by every processor
+ * instance so the current-context lookup doesn't depend on which was made last.
+ */
+const roots = new Map<string, Root>();
+const spans = new Map<string, Open>();
+/**
+ * SDK spans Judgment has opened or seen end. A slower processor ahead of this
+ * one can deliver a span's start after its end, which mustn't open it again.
+ */
+const handled = new WeakSet<AgentsSpan>();
+/** Set while a span opens, whose own context lookup mustn't open it again. */
+let opening = false;
+
 // The SDK awaits each handler; they all finish synchronously.
 const resolved = Promise.resolve();
 
@@ -306,9 +341,9 @@ const resolved = Promise.resolve();
  * Spans carry the trace's `groupId` as their Judgment session ID, unless the
  * active trace already has one set with `Tracer.setSessionId`, and as their
  * conversation ID (the SDK trace ID when there's no group). A run inside
- * `Tracer.observe` nests under the observed span. Spans you create inside a
- * tool (with `Tracer.observe` or a `wrapOpenAI` client) don't nest under the
- * tool's span.
+ * `Tracer.observe` nests under the observed span, and spans you create inside a
+ * tool (with `Tracer.observe` or a `wrapOpenAI` client) nest under the tool's
+ * span.
  *
  * Model inputs, outputs and usage are only recorded when the SDK includes
  * sensitive data in traces (its default). Don't also wrap the model's OpenAI
@@ -328,15 +363,38 @@ const resolved = Promise.resolve();
  * Judgment.
  */
 export function judgmentTracingProcessor(): JudgmentTracingProcessor {
-  const roots = new Map<string, Root>();
-  const spans = new Map<string, Open>();
+  // Inside an SDK span, such as a tool's `execute`, the current context is
+  // that span's, unless the app opened its own span under it since. The SDK
+  // doesn't wait for processors before running a tool, so the span may not be
+  // open yet; open it here then, if its trace is being traced.
+  setCurrentContextRefiner((ctx) => {
+    const sdkSpan = opening ? undefined : currentAgentsSpan();
+    if (!sdkSpan || ctx.getValue(AGENTS_SPAN_ID) === sdkSpan.spanId) return ctx;
+    const open =
+      spans.get(sdkSpan.spanId) ??
+      (roots.has(sdkSpan.traceId) && !sdkSpan.endedAt
+        ? openSpan(sdkSpan)
+        : undefined);
+    return open?.context ?? ctx;
+  });
 
   // The SDK calls the processor as spans start and end, so the tracer's own
   // clock times them; the SDK's timestamps are whole milliseconds.
-  const start = (name: string, kind: string, parent: Context): OpenSpan => {
+  const start = (
+    name: string,
+    kind: string,
+    parent: Context,
+    agentsSpanId?: string,
+  ): OpenSpan => {
     const span = BaseTracer.getOTELTracer().startSpan(name, {}, parent);
     BaseTracer.setSpanKind(kind, span);
-    return { span, context: trace.setSpan(parent, span) };
+    const context = trace.setSpan(parent, span);
+    return {
+      span,
+      context: agentsSpanId
+        ? context.setValue(AGENTS_SPAN_ID, agentsSpanId)
+        : context,
+    };
   };
 
   const startRoot = (traceId: string, name: string, groupId: string | null) => {
@@ -374,6 +432,53 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
     endWithIO(root);
   };
 
+  /**
+   * The span's parent, opening it first if its start callback hasn't arrived
+   * yet, as when a context lookup opens a span inside a not-yet-open tool.
+   */
+  function parentOf(agentsSpan: AgentsSpan): Open | undefined {
+    const { parentId } = agentsSpan;
+    if (!parentId) return undefined;
+    const open = spans.get(parentId);
+    if (open) return open;
+    let ancestor = agentsSpan.previousSpan;
+    while (ancestor && ancestor.spanId !== parentId) {
+      ancestor = ancestor.previousSpan;
+    }
+    return ancestor && !ancestor.endedAt ? openSpan(ancestor) : undefined;
+  }
+
+  function openSpan(agentsSpan: AgentsSpan): Open {
+    const wasOpening = opening;
+    opening = true;
+    try {
+      // The processor may have been added after the trace started.
+      const root =
+        roots.get(agentsSpan.traceId) ??
+        startRoot(agentsSpan.traceId, "Agent workflow", null);
+      const parent = parentOf(agentsSpan);
+      // Inside its parent (a tool's `execute`, say), the live context also
+      // has what the app set since, such as `Tracer.setSessionId`.
+      const live = getTraceRuntime().getCurrentContext();
+      const context =
+        parent && live.getValue(AGENTS_SPAN_ID) === agentsSpan.parentId
+          ? live
+          : (parent ?? root).context;
+      const { name, kind } = describe(agentsSpan.spanData);
+      const open: Open = {
+        ...start(name, kind, context, agentsSpan.spanId),
+        traceId: agentsSpan.traceId,
+        sdkSpan: agentsSpan,
+      };
+      open.agent = agentsSpan.spanData.type === "agent" ? open : parent?.agent;
+      spans.set(agentsSpan.spanId, open);
+      handled.add(agentsSpan);
+      return open;
+    } finally {
+      opening = wasOpening;
+    }
+  }
+
   const endWithIO = (open: Root) => {
     if (open.input !== undefined) BaseTracer.setInput(open.input, open.span);
     if (open.output !== undefined) BaseTracer.setOutput(open.output, open.span);
@@ -404,6 +509,7 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
   return {
     onTraceStart: (agentsTrace) => {
       dontThrow("judgmentTracingProcessor.onTraceStart", () => {
+        if (roots.has(agentsTrace.traceId)) return;
         startRoot(agentsTrace.traceId, agentsTrace.name, agentsTrace.groupId);
       });
       return resolved;
@@ -418,28 +524,22 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
 
     onSpanStart: (agentsSpan) => {
       dontThrow("judgmentTracingProcessor.onSpanStart", () => {
-        // The processor may have been added after the trace started.
-        const root =
-          roots.get(agentsSpan.traceId) ??
-          startRoot(agentsSpan.traceId, "Agent workflow", null);
-        const parent =
-          (agentsSpan.parentId && spans.get(agentsSpan.parentId)) || undefined;
-        const { name, kind } = describe(agentsSpan.spanData);
-        const open: Open = {
-          ...start(name, kind, (parent ?? root).context),
-          traceId: agentsSpan.traceId,
-          sdkSpan: agentsSpan,
-        };
-        open.agent =
-          agentsSpan.spanData.type === "agent" ? open : parent?.agent;
-        spans.set(agentsSpan.spanId, open);
+        // A context lookup or another processor instance may have opened it,
+        // or its end may have come first.
+        if (!handled.has(agentsSpan)) openSpan(agentsSpan);
       });
       return resolved;
     },
 
     onSpanEnd: (agentsSpan) => {
       dontThrow("judgmentTracingProcessor.onSpanEnd", () => {
-        const open = spans.get(agentsSpan.spanId);
+        // When the end comes before the start, open the span now.
+        const open =
+          spans.get(agentsSpan.spanId) ??
+          (!handled.has(agentsSpan) && roots.has(agentsSpan.traceId)
+            ? openSpan(agentsSpan)
+            : undefined);
+        handled.add(agentsSpan);
         if (!open) return;
         spans.delete(agentsSpan.spanId);
         const { span, agent } = open;
