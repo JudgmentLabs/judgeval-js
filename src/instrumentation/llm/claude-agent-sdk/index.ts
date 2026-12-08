@@ -82,8 +82,10 @@ async function* observePrompt(
  * Each turn of a query becomes an `invoke_agent` span, with a
  * `generate_content` span per model response (model and token usage) and an
  * `execute_tool` span per tool call. A subagent's spans nest under the tool
- * call that started it. The `result` message ends the turn; its cost, turn
- * count and duration are recorded on the `invoke_agent` span.
+ * call that started it, including a background subagent that outlives its
+ * turn: its tool call ends when the task's `task_notification` arrives. The
+ * `result` message ends the turn; its cost, turn count and duration are
+ * recorded on the `invoke_agent` span.
  *
  * Spans carry the Agent SDK session ID as their Judgment session ID, so
  * resumed queries group into one session, unless the active trace already has
@@ -94,7 +96,9 @@ async function* observePrompt(
  * yourself, those `stream_event` messages are recorded and not passed on, so
  * you see the same messages as without the wrapper. The SDK streams no such
  * events for subagents, and doesn't emit a subagent's last response at all, so
- * a subagent's token usage is a lower bound.
+ * a subagent's token usage is a lower bound. The SDK only forwards a
+ * subagent's text when you set `forwardSubagentText: true`, so without it
+ * the subagent's model spans show its tool calls but not its text.
  *
  * The returned query keeps all its methods (`interrupt()`, `setModel()`, …).
  *

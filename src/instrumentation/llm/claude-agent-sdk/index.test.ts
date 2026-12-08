@@ -379,11 +379,86 @@ describe("wrapClaudeAgentQuery", () => {
     );
   });
 
+  test("a background subagent ends its tool call when its task finishes", async () => {
+    const launched = {
+      ...toolResult("task_1", "Async agent launched"),
+      tool_use_result: { status: "async_launched", agentId: "agent_1" },
+    };
+    const notification = (status: string, summary: string) =>
+      ({
+        type: "system",
+        subtype: "task_notification",
+        session_id: SESSION_ID,
+        tool_use_id: "task_1",
+        status,
+        summary,
+      }) satisfies AgentMessage;
+    const turn = (status: string, summary: string) => [
+      assistant("msg_1", {
+        type: "tool_use",
+        id: "task_1",
+        name: "Agent",
+        input: { prompt: "Count the files" },
+      }),
+      launched,
+      assistant("msg_2", { type: "text", text: "Started." }),
+      result("Started."),
+      // The subagent keeps working after the turn's result.
+      assistant(
+        "sub_1",
+        {
+          type: "tool_use",
+          id: "tool_2",
+          name: "Bash",
+          input: { command: "ls | wc -l" },
+        },
+        "task_1",
+      ),
+      toolResult("tool_2", "3", "task_1"),
+      notification(status, summary),
+    ];
+
+    await drain(
+      wrapClaudeAgentQuery(fakeQuery(turn("completed", "3 files")))({
+        prompt: "How many files?",
+      }),
+    );
+
+    const [agent, ...extra] = named("invoke_agent");
+    expect(extra).toHaveLength(0);
+    const [task] = named("execute_tool Agent");
+    const [bash] = named("execute_tool Bash");
+    expect(parentOf(task)).toBe(agent.spanContext().spanId);
+    expect(parentOf(bash)).toBe(task.spanContext().spanId);
+    expect(bash.status.code).not.toBe(SpanStatusCode.ERROR);
+    expect(attr(task, AttributeKeys.JUDGMENT_OUTPUT)).toBe("3 files");
+    expect(task.status.code).not.toBe(SpanStatusCode.ERROR);
+    expect(
+      named("generate_content").filter(
+        (s) => parentOf(s) === task.spanContext().spanId,
+      ),
+    ).toHaveLength(1);
+
+    exporter.reset();
+    await drain(
+      wrapClaudeAgentQuery(fakeQuery(turn("failed", "Ran out of turns")))({
+        prompt: "How many files?",
+      }),
+    );
+    const [failed] = named("execute_tool Agent");
+    expect(failed.status.code).toBe(SpanStatusCode.ERROR);
+    expect(failed.status.message).toContain("Ran out of turns");
+  });
+
   test("token usage comes from each response's final streaming event", async () => {
     const turn = [
       streamEvent({ type: "message_start", message: { id: "msg_1" } }),
       assistant("msg_1", { type: "text", text: "Hello" }, null, usage(9, 1)),
-      streamEvent({ type: "message_delta", usage: usage(9, 42) }),
+      // The final usage can leave input tokens out as null.
+      streamEvent({
+        type: "message_delta",
+        usage: { ...usage(9, 42), input_tokens: null },
+      }),
       result("Hello"),
     ];
 

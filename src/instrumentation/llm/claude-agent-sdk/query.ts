@@ -25,8 +25,8 @@ interface Block {
 }
 
 interface Usage {
-  input_tokens?: number;
-  output_tokens?: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
   cache_read_input_tokens?: number | null;
   cache_creation_input_tokens?: number | null;
 }
@@ -53,6 +53,19 @@ export interface AgentMessage {
   total_cost_usd?: number;
   duration_ms?: number;
   stop_reason?: string | null;
+  /** A `user` message's structured tool result. */
+  tool_use_result?: unknown;
+  /** A `task_notification`'s tool call, outcome and summary. */
+  tool_use_id?: string;
+  status?: string;
+  summary?: string;
+}
+
+/** Whether a tool result is the placeholder for a call that went to the background. */
+function backgrounded(result: unknown): boolean {
+  if (typeof result !== "object" || result === null) return false;
+  const fields = result as { status?: unknown; backgroundTaskId?: unknown };
+  return fields.status === "async_launched" || !!fields.backgroundTaskId;
 }
 
 interface Message {
@@ -107,7 +120,13 @@ export class QueryRecorder {
   private prompts: { message: Message; at: Date }[] = [];
   private turn?: { span: Span; context: Context; output?: string };
   private threads = new Map<string, Thread>();
-  private tools = new Map<string, { span: Span; context: Context }>();
+  /** Open tool calls, with the subagent tool call each one runs under. */
+  private tools = new Map<
+    string,
+    { span: Span; context: Context; parent?: string }
+  >();
+  /** Tool calls running in the background, ended by their `task_notification`. */
+  private background = new Set<string>();
   /**
    * Final usage per response, from its `message_delta` event. The usage on
    * assistant messages is the `message_start` snapshot, so its output token
@@ -144,18 +163,36 @@ export class QueryRecorder {
         this.user(message, now);
       } else if (message.type === "result") this.result(message, now);
       else if (message.type === "stream_event") this.streamEvent(message);
+      else if (message.subtype === "task_notification") {
+        this.taskNotification(message, now);
+      }
     });
   }
 
   /** The query ended: by finishing, failing, or being closed early. */
   end(error?: unknown): void {
     dontThrow("ClaudeAgentQuery.end", () => {
-      this.endTurn(new Date(), error);
+      const now = new Date();
+      this.endTurn(now, error);
+      for (const id of this.background) {
+        this.endTool(
+          id,
+          undefined,
+          error ?? new Error("The query ended before the task finished"),
+          now,
+        );
+      }
     });
   }
 
   private assistant(message: AgentMessage, now: Date): void {
-    const turnContext = this.ensureTurn(now);
+    // A background subagent can outlive its turn; it belongs to its tool call.
+    const backgroundTool =
+      message.parent_tool_use_id &&
+      this.background.has(message.parent_tool_use_id)
+        ? this.tools.get(message.parent_tool_use_id)
+        : undefined;
+    const turnContext = backgroundTool?.context ?? this.ensureTurn(now);
     const thread = this.thread(message.parent_tool_use_id);
     const context = this.threadContext(message.parent_tool_use_id, turnContext);
     const response = message.message ?? {};
@@ -204,6 +241,7 @@ export class QueryRecorder {
         this.tools.set(block.id, {
           span,
           context: trace.setSpan(context, span),
+          parent: message.parent_tool_use_id ?? undefined,
         });
       }
       if (out) {
@@ -238,21 +276,49 @@ export class QueryRecorder {
         tool_call_id: block.tool_use_id,
         content,
       });
-      const tool = this.tools.get(block.tool_use_id);
-      if (!tool) continue;
-      BaseTracer.setOutput(content, tool.span);
-      if (block.is_error) {
-        BaseTracer.setError(new Error(content || "Tool failed"), tool.span);
+      if (backgrounded(message.tool_use_result)) {
+        // The real result comes later, in a `task_notification`.
+        this.background.add(block.tool_use_id);
+        continue;
       }
-      tool.span.end(now);
-      this.tools.delete(block.tool_use_id);
-      // A finished subagent's last response is complete, and its conversation
-      // is no longer needed.
-      const subagent = this.threads.get(block.tool_use_id);
-      if (subagent) this.endRequest(subagent);
-      this.threads.delete(block.tool_use_id);
+      const error = block.is_error
+        ? new Error(content || "Tool failed")
+        : undefined;
+      this.endTool(block.tool_use_id, content, error, now);
     }
     thread.nextStart = now;
+  }
+
+  /** A background task (subagent or command) finished. */
+  private taskNotification(message: AgentMessage, now: Date): void {
+    const id = message.tool_use_id;
+    if (!id || !this.background.has(id)) return;
+    const error =
+      message.status === "completed"
+        ? undefined
+        : new Error(message.summary || `Task ${message.status}`);
+    this.endTool(id, message.summary, error, now);
+  }
+
+  /** End a tool call's span, and the subagent conversation it ran, if any. */
+  private endTool(
+    id: string,
+    output: string | undefined,
+    error: unknown,
+    now: Date,
+  ): void {
+    this.background.delete(id);
+    const tool = this.tools.get(id);
+    if (!tool) return;
+    this.tools.delete(id);
+    if (output !== undefined) BaseTracer.setOutput(output, tool.span);
+    if (error) BaseTracer.setError(error, tool.span);
+    tool.span.end(now);
+    // A finished subagent's last response is complete, and its conversation
+    // is no longer needed.
+    const subagent = this.threads.get(id);
+    if (subagent) this.endRequest(subagent);
+    this.threads.delete(id);
   }
 
   private result(message: AgentMessage, now: Date): void {
@@ -300,16 +366,17 @@ export class QueryRecorder {
   /** Ends the open turn, and fails the tool calls that never got a result. */
   private endTurn(time: Date, error?: unknown): void {
     if (!this.turn) return;
-    for (const thread of this.threads.values()) this.endRequest(thread);
-    for (const { span } of this.tools.values()) {
-      BaseTracer.setError(error ?? new Error("No tool result"), span);
-      span.end(time);
+    // Background tasks outlive the turn; everything else ends with it.
+    for (const [key, thread] of this.threads) {
+      if (this.background.has(key)) continue;
+      this.endRequest(thread);
+      if (key) this.threads.delete(key);
     }
-    this.tools.clear();
-    // Subagents don't outlive the turn; the main conversation does.
-    const main = this.thread(null);
-    this.threads.clear();
-    this.threads.set("", { history: main.history });
+    for (const [id, { parent }] of this.tools) {
+      if (this.background.has(id) || (parent && this.background.has(parent)))
+        continue;
+      this.endTool(id, undefined, error ?? new Error("No tool result"), time);
+    }
 
     const { span, output } = this.turn;
     BaseTracer.setOutput(output ?? "", span);
@@ -323,7 +390,10 @@ export class QueryRecorder {
     const request = thread.request;
     if (!request) return;
     const { id, span, input, output, model, error, end } = request;
-    const usage = { ...request.usage, ...(id && this.finalUsage.get(id)) };
+    // The final usage can report a field as null; keep the snapshot's then.
+    const final = id ? this.finalUsage.get(id) : undefined;
+    const pick = (key: keyof Usage) =>
+      final?.[key] ?? request.usage?.[key] ?? undefined;
     if (id) this.finalUsage.delete(id);
     BaseTracer.setInput(input, span);
     BaseTracer.setOutput(output, span);
@@ -331,11 +401,10 @@ export class QueryRecorder {
       {
         model,
         provider: "anthropic",
-        non_cached_input_tokens: usage.input_tokens,
-        output_tokens: usage.output_tokens,
-        cache_read_input_tokens: usage.cache_read_input_tokens ?? undefined,
-        cache_creation_input_tokens:
-          usage.cache_creation_input_tokens ?? undefined,
+        non_cached_input_tokens: pick("input_tokens"),
+        output_tokens: pick("output_tokens"),
+        cache_read_input_tokens: pick("cache_read_input_tokens"),
+        cache_creation_input_tokens: pick("cache_creation_input_tokens"),
       },
       span,
     );
