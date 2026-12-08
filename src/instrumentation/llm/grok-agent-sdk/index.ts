@@ -34,25 +34,31 @@ interface Call {
   parentCallId?: string;
 }
 
-/** A session event, as a hook receives it. */
+/** The event data fields we read. */
+interface EventData {
+  text?: string;
+  parentCallId?: string;
+  calls?: Call[];
+  callId?: string;
+  toolName?: string;
+  output?: unknown;
+  isError?: boolean;
+  usage?: Usage;
+  result?: string;
+  message?: string;
+  status?: string;
+}
+
+/**
+ * A session event, as a hook receives it. `data` is `unknown` so the SDK's
+ * own event types, whose data shapes vary by event, can be passed in.
+ */
 export interface GrokSessionEvent {
   type: string;
   sessionId: string;
   turnId?: string;
   at: string;
-  data?: {
-    text?: string;
-    parentCallId?: string;
-    calls?: Call[];
-    callId?: string;
-    toolName?: string;
-    output?: unknown;
-    isError?: boolean;
-    usage?: Usage;
-    result?: string;
-    message?: string;
-    status?: string;
-  };
+  data?: unknown;
 }
 
 /** The parts of the hook context we read. */
@@ -225,7 +231,7 @@ export function traceGrokAgent(
 
   const handle = (event: GrokSessionEvent, ctx?: GrokHookContext) => {
     const at = new Date(event.at);
-    const data = event.data ?? {};
+    const data = (event.data ?? {}) as EventData;
     const { sessionId } = event;
     const key = `${sessionId}:${event.turnId}`;
 
