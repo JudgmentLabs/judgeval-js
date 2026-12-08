@@ -1,6 +1,13 @@
 /** The `judgeval` command: `judgeval test ...`, as the Python SDK has it. */
 
-import { relative, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  lstatSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 // Not a named import: `parseArgs` is missing before Node 18.3, and a missing
 // named export would stop the whole SDK from loading there.
@@ -44,7 +51,8 @@ Run test suites against the agent in this folder.
   env status            Compare the files with the project's test environments
 
 Exit codes: 1 if a test case fails, 2 if the command could not do its job.
-Also: judgeval version`;
+Also: judgeval version
+      judgeval keys claim CODE [--env-file .env]   Write the ingest API key a claim code reserved to an env file`;
 
 /** A mistake in how the command was called; shown with exit code 2. */
 class UsageError extends Error {}
@@ -317,6 +325,78 @@ async function test(argv: string[]): Promise<number> {
   });
 }
 
+/** Set NAME=value lines in an env file, replacing lines that set the same names. */
+function setEnvVars(file: string, vars: Record<string, string>) {
+  const names = Object.keys(vars).map((name) => `${name}=`);
+  const lines = readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => !names.some((name) => line.startsWith(name)));
+  if (lines[lines.length - 1] === "") lines.pop();
+  for (const [name, value] of Object.entries(vars)) {
+    lines.push(`${name}=${value}`);
+  }
+  writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
+}
+
+/**
+ * `judgeval keys claim CODE`: swap a claim code from the create_ingest_api_key
+ * tool for an ingest API key, and write it to an env file. Prints only the
+ * variable names, so the key never reaches a terminal or a coding agent.
+ */
+async function keys(argv: string[]): Promise<number> {
+  const { values, positionals } = util.parseArgs({
+    args: argv,
+    options: { "env-file": { type: "string" } },
+    allowPositionals: true,
+  });
+  const [action, code] = positionals;
+  if (action !== "claim" || !code) {
+    throw new UsageError("Usage: judgeval keys claim CODE [--env-file .env]");
+  }
+  const file = values["env-file"] ?? ".env";
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new UsageError(`${file} is a symlink. Pass the file itself.`);
+  }
+  // Exit 1: git would commit the file, as it is tracked or not ignored.
+  // Exit 128, or no git: the file is outside a repository.
+  const ignored = spawnSync(
+    "git",
+    ["check-ignore", "-q", "--", basename(file)],
+    {
+      cwd: dirname(resolve(file)),
+    },
+  );
+  if (ignored.status === 1) {
+    throw new UsageError(`git would commit ${file}. Ignore it first.`);
+  }
+  // Before redeeming, so a file that cannot be written does not spend the code.
+  appendFileSync(file, "", { mode: 0o600 });
+  const response = await fetch(
+    new URL("/v1/ingest-api-keys/claim", JUDGMENT_API_URL),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    },
+  );
+  if (!response.ok) {
+    throw new UsageError(`${response.status} ${await response.text()}`);
+  }
+  const key = (await response.json()) as {
+    organization_id: string;
+    name: string;
+    api_key: string;
+  };
+  setEnvVars(file, {
+    JUDGMENT_INGEST_KEY: key.api_key,
+    JUDGMENT_ORG_ID: key.organization_id,
+  });
+  console.log(
+    `Wrote JUDGMENT_INGEST_KEY and JUDGMENT_ORG_ID for key '${key.name}' to ${file}.`,
+  );
+  return 0;
+}
+
 /**
  * Run the `judgeval` command with these arguments. Returns its exit code.
  *
@@ -329,6 +409,7 @@ export async function runCli(argv: string[]): Promise<number> {
       return 0;
     }
     if (argv[0] === "test") return await test(argv.slice(1));
+    if (argv[0] === "keys") return await keys(argv.slice(1));
     console.log(USAGE);
     return argv.includes("--help") || argv.includes("-h") ? 0 : 2;
   } catch (error) {
