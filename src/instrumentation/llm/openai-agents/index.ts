@@ -35,7 +35,12 @@ interface SpanData {
   model?: string;
   // response
   _input?: unknown;
-  _response?: { model?: string; output?: unknown; usage?: ResponseUsage };
+  _response?: {
+    model?: string;
+    instructions?: unknown;
+    output?: unknown;
+    usage?: ResponseUsage;
+  };
   // handoff
   from_agent?: string;
   to_agent?: string;
@@ -76,6 +81,7 @@ interface Root extends OpenSpan {
 
 interface Open extends Root {
   traceId: string;
+  sdkSpan: AgentsSpan;
   /** The agent span this span runs under, or is. */
   agent?: Root;
 }
@@ -118,7 +124,15 @@ const SPAN_TYPES: Record<
         if (d._response?.usage) recordUsage(span, d._response.usage);
       },
       conversation: () => ({
-        input: responseItems(d._input),
+        input: [
+          // Responses agents send their instructions apart from the input.
+          ...(typeof d._response?.instructions === "string"
+            ? responseItems([
+                { role: "system", content: d._response.instructions },
+              ])
+            : []),
+          ...responseItems(d._input),
+        ],
         output: responseItems(d._response?.output),
       }),
     }),
@@ -309,6 +323,8 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
     // Close spans the SDK never ended, so the trace isn't left open.
     for (const [id, open] of spans) {
       if (open.traceId !== traceId) continue;
+      // An ended span's callback can still be on its way, behind a slower processor.
+      if (open.sdkSpan.endedAt) continue;
       open.span.end();
       spans.delete(id);
     }
@@ -369,6 +385,7 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
         const open: Open = {
           ...start(name, kind, (parent ?? root).context),
           traceId: agentsSpan.traceId,
+          sdkSpan: agentsSpan,
         };
         open.agent =
           agentsSpan.spanData.type === "agent" ? open : parent?.agent;
@@ -403,8 +420,9 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
         if (agentsSpan.error) {
           const error = sdkError(agentsSpan.error);
           BaseTracer.setError(error, span);
-          // A failed task is a failed run.
-          if (data.type === "task" && root) {
+          // A failed top-level span (the task, or the agent when the SDK makes
+          // no task spans) is a failed run; a nested run's failure isn't.
+          if (!agentsSpan.parentId && root) {
             BaseTracer.setError(error, root.span);
           }
         }
@@ -414,7 +432,8 @@ export function judgmentTracingProcessor(): JudgmentTracingProcessor {
       return resolved;
     },
 
-    shutdown: () => resolved,
-    forceFlush: () => resolved,
+    // The SDK calls `shutdown` before the process exits.
+    shutdown: () => BaseTracer.forceFlush(),
+    forceFlush: () => BaseTracer.forceFlush(),
   };
 }

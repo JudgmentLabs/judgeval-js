@@ -403,3 +403,120 @@ test("marks the root as an error when the run fails", async () => {
 
   expect(named("Agent workflow").status.code).toBe(SpanStatusCode.ERROR);
 });
+
+test("marks the root as an error when a run without task spans fails", async () => {
+  fakeOpenAI([callWeather, callWeather]);
+  await expect(
+    run(
+      weatherAgent(() => Promise.resolve("sunny")),
+      "Weather in Paris?",
+      { maxTurns: 1, tracing: { includeTaskAndTurnSpans: false } },
+    ),
+  ).rejects.toThrow();
+  await settle();
+
+  expect(named("Agent workflow").status.code).toBe(SpanStatusCode.ERROR);
+});
+
+/** An SDK span, for driving the processor directly. */
+function sdkSpan(
+  spanId: string,
+  parentId: string | null,
+  spanData: { type: string; [key: string]: unknown },
+  fields: { endedAt?: string; error?: { message: string } } = {},
+) {
+  return {
+    traceId: "trace_1",
+    spanId,
+    parentId,
+    spanData,
+    startedAt: null,
+    endedAt: fields.endedAt ?? null,
+    error: fields.error ?? null,
+  };
+}
+
+const sdkTrace = { traceId: "trace_1", name: "Workflow", groupId: null };
+
+test("a nested run's failure doesn't fail the run that recovered from it", async () => {
+  const p = judgmentTracingProcessor();
+  const spans = [
+    sdkSpan("task", null, { type: "task", name: "outer" }),
+    sdkSpan("tool", "task", { type: "function", name: "ask_helper" }),
+    sdkSpan(
+      "inner",
+      "tool",
+      { type: "task", name: "inner" },
+      { error: { message: "Max turns exceeded" } },
+    ),
+  ];
+  await p.onTraceStart(sdkTrace);
+  for (const span of spans) await p.onSpanStart(span);
+  for (const span of spans.reverse()) await p.onSpanEnd(span);
+  await p.onTraceEnd(sdkTrace);
+  await settle();
+
+  expect(named("task inner").status.code).toBe(SpanStatusCode.ERROR);
+  expect(named("Workflow").status.code).not.toBe(SpanStatusCode.ERROR);
+});
+
+test("a span's end that arrives after its trace's still records its data", async () => {
+  const p = judgmentTracingProcessor();
+  const tool = sdkSpan(
+    "tool",
+    null,
+    { type: "function", name: "get_weather", input: "Paris", output: "sunny" },
+    { endedAt: "2026-01-01T00:00:00.000Z" },
+  );
+  await p.onTraceStart(sdkTrace);
+  await p.onSpanStart(tool);
+  // Another processor held up the span's end callback.
+  await p.onTraceEnd(sdkTrace);
+  await p.onSpanEnd(tool);
+  await settle();
+
+  expect(
+    attr(named("execute_tool get_weather"), AttributeKeys.JUDGMENT_OUTPUT),
+  ).toContain("sunny");
+});
+
+test("the agent's instructions start the model call's conversation", async () => {
+  fakeOpenAI([{ ...reply, instructions: "Answer in one line." }]);
+  await run(
+    new Agent({
+      name: "Forecaster",
+      model: "gpt-test",
+      instructions: "Answer in one line.",
+    }),
+    "Hi",
+  );
+  await settle();
+
+  const observation = JSON.parse(
+    attr(
+      named("generate_content"),
+      AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION,
+    ) as string,
+  );
+  expect(observation.input).toEqual([
+    {
+      type: "message",
+      role: "system",
+      content: [{ type: "text", text: "Answer in one line." }],
+    },
+    {
+      type: "message",
+      role: "user",
+      content: [{ type: "text", text: "Hi" }],
+    },
+  ]);
+});
+
+test("the SDK's shutdown exports the run's spans", async () => {
+  fakeOpenAI([reply]);
+  await run(new Agent({ name: "Forecaster", model: "gpt-test" }), "Hi");
+  expect(exporter.getFinishedSpans()).toHaveLength(0);
+  await judgmentTracingProcessor().shutdown();
+
+  expect(named("invoke_agent Forecaster")).toBeDefined();
+});
