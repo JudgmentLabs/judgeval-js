@@ -1,4 +1,8 @@
 import { trace, type Context, type Span } from "@opentelemetry/api";
+import type {
+  ConversationItem,
+  ConversationJson,
+} from "../../../internal/api/models";
 import { AttributeKeys } from "../../../JudgmentAttributeKeys";
 import { BaseTracer } from "../../../trace/BaseTracer";
 import { getBaggage } from "../../../trace/baggage";
@@ -73,6 +77,39 @@ interface Message {
   content?: string;
   tool_call_id?: string;
   tool_calls?: { id: string; name: string; input: unknown }[];
+}
+
+/** Messages in Judgment's conversation format. */
+function conversationItems(messages: Message[]): ConversationItem[] {
+  return messages.flatMap((message): ConversationItem[] => {
+    if (message.role === "tool") {
+      return [
+        {
+          type: "tool_result",
+          call_id: message.tool_call_id,
+          output: [{ type: "text", text: message.content ?? "" }],
+        },
+      ];
+    }
+    const calls = (message.tool_calls ?? []).map(
+      (call): ConversationItem => ({
+        type: "tool_call",
+        call_id: call.id,
+        name: call.name,
+        arguments: call.input as ConversationJson,
+      }),
+    );
+    return message.content
+      ? [
+          {
+            type: "message",
+            role: message.role,
+            content: [{ type: "text", text: message.content }],
+          },
+          ...calls,
+        ]
+      : calls;
+  });
 }
 
 function textOf(content: Content | undefined): string {
@@ -398,6 +435,14 @@ export class QueryRecorder {
     if (id) this.finalUsage.delete(id);
     BaseTracer.setInput(input, span);
     BaseTracer.setOutput(output, span);
+    BaseTracer.setConversationObservation(
+      {
+        model,
+        input: conversationItems(input),
+        output: conversationItems(output),
+      },
+      span,
+    );
     BaseTracer.recordLLMMetadata(
       {
         model,

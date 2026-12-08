@@ -368,6 +368,37 @@ describe("wrapClaudeAgentQuery", () => {
         subResponses.includes(span) ? `${SESSION_ID}:task_1` : SESSION_ID,
       );
     }
+    // Conversation View gets the same history in its own format.
+    expect(
+      JSON.parse(
+        attr(
+          subResponses[1],
+          AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION,
+        ) as string,
+      ),
+    ).toEqual({
+      model: "claude-sonnet-5-5",
+      input: [
+        {
+          type: "tool_call",
+          call_id: "tool_2",
+          name: "Bash",
+          arguments: { command: "ls | wc -l" },
+        },
+        {
+          type: "tool_result",
+          call_id: "tool_2",
+          output: [{ type: "text", text: "3" }],
+        },
+      ],
+      output: [
+        {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "text", text: "3 files" }],
+        },
+      ],
+    });
     // The subagent's model input is its own conversation, not the parent's.
     expect(json(subResponses[1], AttributeKeys.JUDGMENT_INPUT)).toEqual([
       {
