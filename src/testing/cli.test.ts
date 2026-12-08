@@ -134,6 +134,40 @@ describe("judgeval keys claim with other codes", () => {
     log.mockRestore();
   });
 
+  test("a key for another organization warns that the ID changed", async () => {
+    const fetch = stubClaim();
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const file = join(mkdtempSync(join(tmpdir(), "keys-")), ".env");
+    writeFileSync(file, "JUDGMENT_ORG_ID=org-0\n");
+
+    await runCli(["keys", "claim", "jpc_code", "--env-file", file]);
+
+    expect(String(error.mock.calls)).toContain("JUDGMENT_ORG_ID=org-0");
+    fetch.mockRestore();
+    log.mockRestore();
+    error.mockRestore();
+  });
+
+  test("a file it cannot read is refused, without spending the code", async () => {
+    const fetch = stubClaim();
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const file = join(mkdtempSync(join(tmpdir(), "keys-")), ".env");
+    writeFileSync(file, "", { mode: 0o200 });
+
+    const code = await runCli([
+      "keys",
+      "claim",
+      "jpc_code",
+      "--env-file",
+      file,
+    ]);
+
+    expect([code, fetch.mock.calls.length]).toEqual([2, 0]);
+    fetch.mockRestore();
+    error.mockRestore();
+  });
+
   test("a code it does not know is refused", async () => {
     const fetch = stubClaim();
     const error = spyOn(console, "error").mockImplementation(() => {});

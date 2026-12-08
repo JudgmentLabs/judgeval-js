@@ -325,17 +325,17 @@ async function test(argv: string[]): Promise<number> {
   });
 }
 
-/** Set NAME=value lines in an env file, replacing lines that set the same names. */
-function setEnvVars(file: string, vars: Record<string, string>) {
+/** An env file's text with NAME=value lines set, replacing lines that set the same names. */
+function withEnvVars(text: string, vars: Record<string, string>): string {
   const names = Object.keys(vars).map((name) => `${name}=`);
-  const lines = readFileSync(file, "utf8")
+  const lines = text
     .split("\n")
     .filter((line) => !names.some((name) => line.startsWith(name)));
   if (lines[lines.length - 1] === "") lines.pop();
   for (const [name, value] of Object.entries(vars)) {
     lines.push(`${name}=${value}`);
   }
-  writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
+  return `${lines.join("\n")}\n`;
 }
 
 /**
@@ -386,8 +386,10 @@ async function keys(argv: string[]): Promise<number> {
   if (ignored.status === 1) {
     throw new UsageError(`git would commit ${file}. Ignore it first.`);
   }
-  // Before redeeming, so a file that cannot be written does not spend the code.
+  // Before redeeming, so a file that cannot be written or read does not spend
+  // the code.
   appendFileSync(file, "", { mode: 0o600 });
+  const before = readFileSync(file, "utf8");
   const response = await fetch(new URL(claim.route, JUDGMENT_API_URL), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -401,10 +403,19 @@ async function keys(argv: string[]): Promise<number> {
     name: string;
     api_key: string;
   };
-  setEnvVars(file, {
-    [claim.variable]: key.api_key,
-    JUDGMENT_ORG_ID: key.organization_id,
-  });
+  writeFileSync(
+    file,
+    withEnvVars(before, {
+      [claim.variable]: key.api_key,
+      JUDGMENT_ORG_ID: key.organization_id,
+    }),
+  );
+  const replaced = /^JUDGMENT_ORG_ID=(.*)$/m.exec(before)?.[1];
+  if (replaced && replaced !== key.organization_id) {
+    console.error(
+      `Warning: ${file} had JUDGMENT_ORG_ID=${replaced}. Other keys in it may belong to that organization.`,
+    );
+  }
   console.log(
     `Wrote ${claim.variable} and JUDGMENT_ORG_ID for key '${key.name}' to ${file}.`,
   );
