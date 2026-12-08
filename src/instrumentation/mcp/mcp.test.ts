@@ -1278,7 +1278,7 @@ test("required and pattern-owned telemetry names retain their business schema", 
 
 test("SDK diagnostics leave MCP stdout untouched", () => {
   const stdout = spyOn(process.stdout, "write").mockReturnValue(true);
-  const stderr = spyOn(process.stderr, "write").mockReturnValue(true);
+  const stderr = spyOn(console, "error").mockImplementation(() => {});
   try {
     Logger.warning("MCP delivery unavailable");
     expect({

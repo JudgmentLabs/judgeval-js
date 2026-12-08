@@ -1,3 +1,5 @@
+import { Base64 } from "js-base64";
+
 const PREFIX = "mcp-session-v1.";
 const LEGACY_PREFIX = "judgment-mcp-v1.";
 const MAX_TOKEN_LENGTH = 4096;
@@ -28,7 +30,7 @@ export function readClientIdentity(token: string | undefined): ClientIdentity {
     return {};
   try {
     const value: unknown = JSON.parse(
-      decodeBase64Url(token.slice(prefix.length)),
+      Base64.decode(token.slice(prefix.length)),
     );
     if (typeof value !== "object" || value === null) return {};
     return {
@@ -150,7 +152,7 @@ function identityToken(message: unknown): string | undefined {
   if (name === undefined) return undefined;
   const token =
     PREFIX +
-    encodeBase64Url(
+    Base64.encodeURI(
       JSON.stringify({
         name,
         version: text(Reflect.get(info, "version")),
@@ -163,23 +165,4 @@ function identityToken(message: unknown): string | undefined {
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function encodeBase64Url(value: string): string {
-  const bytes = encoder.encode(value);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-function decodeBase64Url(value: string): string {
-  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
-  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return decoder.decode(bytes);
 }
