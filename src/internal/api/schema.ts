@@ -495,6 +495,86 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/projects/{projectId}/eval-backfills": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start an eval backfill
+     * @description Label a time window of traces, sessions or conversations with judges, then add the targets that meet each rule to its dataset. Without rules the run only scores. Runs asynchronously and spends Judgment Units on targets the judges have not scored; preview the run first.
+     */
+    post: operations["postV1ProjectsByProjectIdEval-backfills"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/projects/{projectId}/eval-backfills/{runId}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get an eval backfill
+     * @description Read an eval backfill: its status, labelling counts and, once curating ends, how many targets each rule matched and added to its dataset.
+     */
+    get: operations["getV1ProjectsByProjectIdEval-backfillsByRunId"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/projects/{projectId}/eval-backfills/{runId}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel an eval backfill
+     * @description Stop an eval backfill. Evaluations that have not started are skipped; ones already scoring finish and are reused by a later run. Dataset rows already added stay. Its counts are as of the cancel. Poll get_eval_backfill for the final status.
+     */
+    post: operations["postV1ProjectsByProjectIdEval-backfillsByRunIdCancel"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/projects/{projectId}/eval-backfills/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Preview an eval backfill
+     * @description Count the targets an eval backfill would label and estimate its Judgment Units, without starting it. Pass the same environments and apply_judge_scope as the run. With apply_judge_scope, the count includes the judges' environment filters but not their run conditions, so it is an upper bound. Show this to the user before start_eval_backfill.
+     */
+    post: operations["postV1ProjectsByProjectIdEval-backfillsPreview"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/projects/{projectId}/eval-queue/examples": {
     parameters: {
       query?: never;
@@ -1746,7 +1826,8 @@ export interface paths {
     put?: never;
     /**
      * Evaluate stored traces
-     * @description Request evaluation of specific stored traces with current production judges, optionally restricted to named judges. Evaluation is asynchronous and costs JUs. Each judge type is checked against its own usage limit; the response lists admitted and skipped judges per trace and any unknown trace IDs or judge names.
+     * @deprecated
+     * @description Deprecated: use the eval backfill endpoints (`POST /v1/projects/{projectId}/eval-backfills/preview` and `POST /v1/projects/{projectId}/eval-backfills`) to score a time window, including sessions and conversations. Request evaluation of specific stored traces with current production judges, optionally restricted to named judges. Evaluation is asynchronous and costs JUs. Each judge type is checked against its own usage limit; the response lists admitted and skipped judges per trace and any unknown trace IDs or judge names.
      */
     post: operations["postV1ProjectsByProjectIdTracesEvaluate"];
     delete?: never;
@@ -1766,7 +1847,8 @@ export interface paths {
     put?: never;
     /**
      * Evaluate recent traces
-     * @description Request evaluation of the most recent traces across all time (up to limit of 1000, default 100) with current production judges, optionally restricted to named judges. Evaluation is asynchronous and costs JUs. Each judge type is checked against its own usage limit; the response lists admitted and skipped judges per trace and any unknown judge names.
+     * @deprecated
+     * @description Deprecated: use the eval backfill endpoints (`POST /v1/projects/{projectId}/eval-backfills/preview` and `POST /v1/projects/{projectId}/eval-backfills`) to score a time window, including sessions and conversations. Request evaluation of the most recent traces across all time (up to limit of 1000, default 100) with current production judges, optionally restricted to named judges. A judge skips traces its current version already scored unless rescore is true. Evaluation is asynchronous and costs JUs. Each judge type is checked against its own usage limit; the response lists admitted and skipped judges per trace and any unknown judge names.
      */
     post: operations["postV1ProjectsByProjectIdTracesEvaluate-all"];
     delete?: never;
@@ -4616,6 +4698,535 @@ export interface operations {
             message?: string;
             code?: string;
             details?: string[];
+          };
+        };
+      };
+    };
+  };
+  "postV1ProjectsByProjectIdEval-backfills": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** @description Judges whose production versions label the window; all must score the same kind of target */
+          judge_ids: string[];
+          /**
+           * Format: date-time
+           * @description Inclusive ISO 8601 start of the window, with UTC offset
+           */
+          window_start: string;
+          /**
+           * Format: date-time
+           * @description Exclusive ISO 8601 end of the window, with UTC offset; no later than now
+           */
+          window_end: string;
+          /** @description Root-span conditions a trace must match; trace judges only */
+          trace_filter?: {
+            /** @enum {string} */
+            kind: "and" | "or";
+            conditions: unknown[];
+          };
+          /**
+           * @description Only targets in these environments are listed and scored; omit for every environment
+           * @default []
+           */
+          environments?: string[];
+          /**
+           * @description Score a target only with the judges that would score it online, by each judge's environment filter and run conditions, not its sampling rate. Narrows environments further; a target no judge would score is passed over and not counted toward max_targets
+           * @default false
+           */
+          apply_judge_scope?: boolean;
+          /** @description The most targets to label, newest first */
+          max_targets: number;
+          /** @description Score every target again, including ones the judges already scored; spends Judgment Units on all of them */
+          rescore?: boolean;
+          /**
+           * @description Each rule adds the targets whose scores meet all its conditions to its dataset, once. Without rules the run only scores the window
+           * @default []
+           */
+          rules?: {
+            /** @description An existing dataset with one column of the target kind, or the name of a dataset to create with one */
+            dataset:
+              | {
+                  /** Format: uuid */
+                  dataset_id: string;
+                }
+              | {
+                  new_dataset_name: string;
+                };
+            /** @description Conditions a target must meet, all of them */
+            conditions: {
+              /**
+               * Format: uuid
+               * @description One of the run judges
+               */
+              judge_id: string;
+              /** @description Judge result that runs the group. Categorical groups run when the result is any listed output name. */
+              when:
+                | {
+                    /** @constant */
+                    kind: "any";
+                  }
+                | {
+                    /** @constant */
+                    kind: "binary";
+                    value: boolean;
+                  }
+                | {
+                    /** @constant */
+                    kind: "categorical";
+                    values: string[];
+                  }
+                | {
+                    /** @constant */
+                    kind: "numeric";
+                    /** @enum {string} */
+                    operator: "lt" | "lte" | "eq" | "gte" | "gt";
+                    value: number;
+                  };
+            }[];
+          }[];
+        };
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            run: {
+              id: string;
+              /** @enum {string} */
+              status:
+                | "queued"
+                | "labelling"
+                | "curating"
+                | "completed"
+                | "failed"
+                | "cancelled";
+              /**
+               * @description What every judge of the run scores
+               * @enum {string}
+               */
+              target_kind: "trace" | "session" | "conversation";
+              judges: {
+                judge_id: string;
+                judge_name: string;
+                major_version: number;
+                minor_version: number;
+              }[];
+              window_start: string;
+              window_end: string;
+              trace_filter: {
+                /** @enum {string} */
+                kind: "and" | "or";
+                conditions: unknown[];
+              } | null;
+              /** @description Environments the run lists targets from; empty for every one */
+              environments: string[];
+              /** @description Whether each judge scores only targets in its online scope */
+              apply_judge_scope: boolean;
+              max_targets: number;
+              counts: {
+                /** @description Targets in the run */
+                selected: number;
+                /** @description Judge and target pairs reused from existing scores */
+                already_scored: number;
+                /** @description Judge and target pairs queued for scoring */
+                enqueued: number;
+                /** @description Queued pairs that completed */
+                scored: number;
+                /** @description Queued pairs that errored or were cancelled */
+                failed: number;
+              };
+              rules: {
+                dataset_id: string;
+                /** @description Conditions a target must meet, all of them */
+                conditions: {
+                  /**
+                   * Format: uuid
+                   * @description One of the run judges
+                   */
+                  judge_id: string;
+                  /** @description Judge result that runs the group. Categorical groups run when the result is any listed output name. */
+                  when:
+                    | {
+                        /** @constant */
+                        kind: "any";
+                      }
+                    | {
+                        /** @constant */
+                        kind: "binary";
+                        value: boolean;
+                      }
+                    | {
+                        /** @constant */
+                        kind: "categorical";
+                        values: string[];
+                      }
+                    | {
+                        /** @constant */
+                        kind: "numeric";
+                        /** @enum {string} */
+                        operator: "lt" | "lte" | "eq" | "gte" | "gt";
+                        value: number;
+                      };
+                }[];
+              }[];
+              /** @description Null until curating ends */
+              rule_results:
+                | {
+                    dataset_id: string;
+                    /** @description Targets that met every condition */
+                    matched: number;
+                    /** @description Matched targets the dataset did not already hold */
+                    added: number;
+                  }[]
+                | null;
+              error: string | null;
+              created_at: string;
+              completed_at: string | null;
+            };
+            preview: {
+              /**
+               * @description What every judge of the run scores
+               * @enum {string}
+               */
+              target_kind: "trace" | "session" | "conversation";
+              /** @description Targets the run will label, at most max_targets. With apply_judge_scope it counts the judges' environment filters but not their run conditions, so it is an upper bound */
+              target_count: number;
+              /** @description Whether the window holds more targets than max_targets */
+              more_in_window: boolean;
+              judges: {
+                judge_id: string;
+                judge_name: string;
+                /** @description Upper bound; null when the judge has no recent runs. With apply_judge_scope it counts the judge's environment filter but not its run conditions */
+                estimated_judgment_units: number | null;
+              }[];
+              /** @description Upper bound assuming no existing scores are reused; null when any judge is unknown */
+              estimated_judgment_units: number | null;
+            };
+          };
+        };
+      };
+    };
+  };
+  "getV1ProjectsByProjectIdEval-backfillsByRunId": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+        /** @example YOUR_RUN_ID */
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            id: string;
+            /** @enum {string} */
+            status:
+              | "queued"
+              | "labelling"
+              | "curating"
+              | "completed"
+              | "failed"
+              | "cancelled";
+            /**
+             * @description What every judge of the run scores
+             * @enum {string}
+             */
+            target_kind: "trace" | "session" | "conversation";
+            judges: {
+              judge_id: string;
+              judge_name: string;
+              major_version: number;
+              minor_version: number;
+            }[];
+            window_start: string;
+            window_end: string;
+            trace_filter: {
+              /** @enum {string} */
+              kind: "and" | "or";
+              conditions: unknown[];
+            } | null;
+            /** @description Environments the run lists targets from; empty for every one */
+            environments: string[];
+            /** @description Whether each judge scores only targets in its online scope */
+            apply_judge_scope: boolean;
+            max_targets: number;
+            counts: {
+              /** @description Targets in the run */
+              selected: number;
+              /** @description Judge and target pairs reused from existing scores */
+              already_scored: number;
+              /** @description Judge and target pairs queued for scoring */
+              enqueued: number;
+              /** @description Queued pairs that completed */
+              scored: number;
+              /** @description Queued pairs that errored or were cancelled */
+              failed: number;
+            };
+            rules: {
+              dataset_id: string;
+              /** @description Conditions a target must meet, all of them */
+              conditions: {
+                /**
+                 * Format: uuid
+                 * @description One of the run judges
+                 */
+                judge_id: string;
+                /** @description Judge result that runs the group. Categorical groups run when the result is any listed output name. */
+                when:
+                  | {
+                      /** @constant */
+                      kind: "any";
+                    }
+                  | {
+                      /** @constant */
+                      kind: "binary";
+                      value: boolean;
+                    }
+                  | {
+                      /** @constant */
+                      kind: "categorical";
+                      values: string[];
+                    }
+                  | {
+                      /** @constant */
+                      kind: "numeric";
+                      /** @enum {string} */
+                      operator: "lt" | "lte" | "eq" | "gte" | "gt";
+                      value: number;
+                    };
+              }[];
+            }[];
+            /** @description Null until curating ends */
+            rule_results:
+              | {
+                  dataset_id: string;
+                  /** @description Targets that met every condition */
+                  matched: number;
+                  /** @description Matched targets the dataset did not already hold */
+                  added: number;
+                }[]
+              | null;
+            error: string | null;
+            created_at: string;
+            completed_at: string | null;
+          };
+        };
+      };
+    };
+  };
+  "postV1ProjectsByProjectIdEval-backfillsByRunIdCancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+        /** @example YOUR_RUN_ID */
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            id: string;
+            /** @enum {string} */
+            status:
+              | "queued"
+              | "labelling"
+              | "curating"
+              | "completed"
+              | "failed"
+              | "cancelled";
+            /**
+             * @description What every judge of the run scores
+             * @enum {string}
+             */
+            target_kind: "trace" | "session" | "conversation";
+            judges: {
+              judge_id: string;
+              judge_name: string;
+              major_version: number;
+              minor_version: number;
+            }[];
+            window_start: string;
+            window_end: string;
+            trace_filter: {
+              /** @enum {string} */
+              kind: "and" | "or";
+              conditions: unknown[];
+            } | null;
+            /** @description Environments the run lists targets from; empty for every one */
+            environments: string[];
+            /** @description Whether each judge scores only targets in its online scope */
+            apply_judge_scope: boolean;
+            max_targets: number;
+            counts: {
+              /** @description Targets in the run */
+              selected: number;
+              /** @description Judge and target pairs reused from existing scores */
+              already_scored: number;
+              /** @description Judge and target pairs queued for scoring */
+              enqueued: number;
+              /** @description Queued pairs that completed */
+              scored: number;
+              /** @description Queued pairs that errored or were cancelled */
+              failed: number;
+            };
+            rules: {
+              dataset_id: string;
+              /** @description Conditions a target must meet, all of them */
+              conditions: {
+                /**
+                 * Format: uuid
+                 * @description One of the run judges
+                 */
+                judge_id: string;
+                /** @description Judge result that runs the group. Categorical groups run when the result is any listed output name. */
+                when:
+                  | {
+                      /** @constant */
+                      kind: "any";
+                    }
+                  | {
+                      /** @constant */
+                      kind: "binary";
+                      value: boolean;
+                    }
+                  | {
+                      /** @constant */
+                      kind: "categorical";
+                      values: string[];
+                    }
+                  | {
+                      /** @constant */
+                      kind: "numeric";
+                      /** @enum {string} */
+                      operator: "lt" | "lte" | "eq" | "gte" | "gt";
+                      value: number;
+                    };
+              }[];
+            }[];
+            /** @description Null until curating ends */
+            rule_results:
+              | {
+                  dataset_id: string;
+                  /** @description Targets that met every condition */
+                  matched: number;
+                  /** @description Matched targets the dataset did not already hold */
+                  added: number;
+                }[]
+              | null;
+            error: string | null;
+            created_at: string;
+            completed_at: string | null;
+          };
+        };
+      };
+    };
+  };
+  "postV1ProjectsByProjectIdEval-backfillsPreview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** @description Judges whose production versions label the window; all must score the same kind of target */
+          judge_ids: string[];
+          /**
+           * Format: date-time
+           * @description Inclusive ISO 8601 start of the window, with UTC offset
+           */
+          window_start: string;
+          /**
+           * Format: date-time
+           * @description Exclusive ISO 8601 end of the window, with UTC offset; no later than now
+           */
+          window_end: string;
+          /** @description Root-span conditions a trace must match; trace judges only */
+          trace_filter?: {
+            /** @enum {string} */
+            kind: "and" | "or";
+            conditions: unknown[];
+          };
+          /**
+           * @description Only targets in these environments are listed and scored; omit for every environment
+           * @default []
+           */
+          environments?: string[];
+          /**
+           * @description Score a target only with the judges that would score it online, by each judge's environment filter and run conditions, not its sampling rate. Narrows environments further; a target no judge would score is passed over and not counted toward max_targets
+           * @default false
+           */
+          apply_judge_scope?: boolean;
+          /** @description The most targets to label, newest first */
+          max_targets: number;
+        };
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /**
+             * @description What every judge of the run scores
+             * @enum {string}
+             */
+            target_kind: "trace" | "session" | "conversation";
+            /** @description Targets the run will label, at most max_targets. With apply_judge_scope it counts the judges' environment filters but not their run conditions, so it is an upper bound */
+            target_count: number;
+            /** @description Whether the window holds more targets than max_targets */
+            more_in_window: boolean;
+            judges: {
+              judge_id: string;
+              judge_name: string;
+              /** @description Upper bound; null when the judge has no recent runs. With apply_judge_scope it counts the judge's environment filter but not its run conditions */
+              estimated_judgment_units: number | null;
+            }[];
+            /** @description Upper bound assuming no existing scores are reused; null when any judge is unknown */
+            estimated_judgment_units: number | null;
           };
         };
       };

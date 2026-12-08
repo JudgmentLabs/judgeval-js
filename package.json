@@ -33,7 +33,7 @@
     "lint": "oxlint src/",
     "lint:fix": "oxlint --fix src/",
     "format": "prettier --write \"src/**/*.ts\"",
-    "sync-openapi": "cp ${JUDGMENT_MONO:-../judgment-mono}/packages/shared/public-api/openapi.json openapi/public-api.json",
+    "sync-openapi": "cp ${JUDGMENT_MONO:-../judgment-mono}/services/judgeval-server/public-api/openapi.json openapi/public-api.json",
     "generate-client": "bun scripts/generate-client.ts && prettier --write src/internal/api/schema.ts src/internal/api/operations.ts",
     "test": "bun test --coverage",
     "clean": "rm -rf dist",
