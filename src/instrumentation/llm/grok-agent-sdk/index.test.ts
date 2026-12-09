@@ -210,6 +210,7 @@ test("records the id of the SDK's model setting", async () => {
   const observation = JSON.parse(
     attr(step, AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION) as string,
   );
+  expect(attr(step, AttributeKeys.JUDGMENT_LLM_MODEL_NAME)).toBe("grok-4.7");
   expect(observation.model).toBe("grok-4.7");
 });
 
