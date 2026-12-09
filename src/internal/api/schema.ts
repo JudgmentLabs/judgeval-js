@@ -25,6 +25,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/api-keys/claim": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Claim a personal API key
+     * @description Redeem a single-use claim code from the create_personal_api_key MCP tool for the personal API key it reserved.
+     */
+    post: operations["postV1Api-keysClaim"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/ingest-api-keys/claim": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Claim an ingest API key
+     * @description Redeem a single-use claim code from the create_ingest_api_key MCP tool for the ingest API key it reserved.
+     */
+    post: operations["postV1Ingest-api-keysClaim"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/organizations": {
     parameters: {
       query?: never;
@@ -222,7 +262,7 @@ export interface paths {
     put?: never;
     /**
      * Test optimistic eval candidate
-     * @description Backtest unsaved preprocessing source against one historical trace with an exact saved judge version. Runs the candidate (preprocessing + JEV) and an ordinary agent judge in parallel and returns both outcomes and whether they match. Consumes evaluation usage; saves no scores.
+     * @description Backtest unsaved preprocessing source against one trace, session, or whole conversation with an exact saved judge version. Supply target_id and kind matching the saved judge scope; both paths evaluate the same complete target. Runs the candidate (preprocessing + JEV) and an ordinary agent judge in parallel and returns both outcomes and whether they match. Consumes evaluation usage; saves no scores.
      */
     post: operations["postV1ProjectsByProjectIdArtifactsOptimistic-eval-tests"];
     delete?: never;
@@ -242,7 +282,7 @@ export interface paths {
     put?: never;
     /**
      * Test preprocessing candidate
-     * @description Run unsaved preprocessing source against one historical trace in the configured sandbox with read-only, trace-scoped SQL helpers. Returns the evidence (up to 50 KiB), its size and timing, or failure diagnostics. Saves nothing.
+     * @description Run unsaved preprocessing source against one trace, session, or whole conversation in the configured sandbox with read-only SQL helpers scoped to target_id and kind. Runs once per target. A conversation target_id must be non-blank and at most 512 characters. Existing trace_id requests remain supported as trace targets; do not combine trace_id with target_id or kind. Returns the evidence (up to 50 KiB for traces or 200 KiB for sessions and whole conversations), its size and timing, or failure diagnostics. Saves nothing.
      */
     post: operations["postV1ProjectsByProjectIdArtifactsPreprocessing-tests"];
     delete?: never;
@@ -798,7 +838,7 @@ export interface paths {
     put?: never;
     /**
      * Create judge
-     * @description Create an Agent judge (wire value `prompt`), a Code judge (wire value `custom`), a deterministic judge with categorical outputs, or an external judge with executionMode external and binary, numeric, or categorical outputs, with its initial production version. Deterministic judges require two outputs ordered match, then miss. This call fixes the judge type for its lifetime. Agent judges require prompt configuration; Code judges require a base64-encoded tar.gz bundle and Python entrypoint metadata.
+     * @description Create an Agent judge (wire value `prompt`), a Code judge (wire value `custom`), a deterministic judge with categorical outputs, or an external judge with executionMode external and binary, numeric, or categorical outputs, with its initial production version. Deterministic judges require two outputs ordered match, then miss. This call fixes the judge type for its lifetime. Agent judges require prompt configuration; Code judges take a base64-encoded tar.gz bundle with Python entrypoint metadata, or functionSource: one Python file defining judge(example).
      */
     post: operations["postV1ProjectsByProjectIdJudges"];
     delete?: never;
@@ -826,7 +866,7 @@ export interface paths {
     head?: never;
     /**
      * Update judge
-     * @description Update a judge description and/or create one complete immutable judge version. A new version requires an explicit target version, the existing judge and score types, a complete implementation config, outputs, and monitoring-settings snapshot. Categorical outputs may reference existing labels by ID or define new labels. Code judge versions take a base64-encoded tar.gz bundle, or a sourceVersion whose stored code to reuse. Alternatively, newVersionFromSource copies sourceVersion and changes only the fields you set. Set promoteToProduction to make the new version production; latest is inferred automatically. Judge and score types cannot change.
+     * @description Update a judge description and/or create one complete immutable judge version. A new version requires an explicit target version, the existing judge and score types, a complete implementation config, outputs, and monitoring-settings snapshot. Categorical outputs may reference existing labels by ID or define new labels. Code judge versions take a base64-encoded tar.gz bundle, functionSource (one Python file defining judge(example)), or a sourceVersion whose stored code to reuse. Alternatively, newVersionFromSource copies sourceVersion and changes only the fields you set. Set promoteToProduction to make the new version production; latest is inferred automatically. Judge and score types cannot change.
      */
     patch: operations["patchV1ProjectsByProjectIdJudgesByJudgeId"];
     trace?: never;
@@ -925,6 +965,66 @@ export interface paths {
     get: operations["getV1ProjectsByProjectIdJudgesAction-groups"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/projects/{projectId}/judges/runtime-profiles": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List judge runtime profiles
+     * @description List what a prompt judge can run: the Lite, Normal and High presets, which Judgment tunes and which show only a name and description, then each model at each reasoning effort. Pass a profile id as runtimeProfileId when creating or updating a prompt judge.
+     */
+    get: operations["getV1ProjectsByProjectIdJudgesRuntime-profiles"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/projects/{projectId}/judges/system-one-judge-opportunities": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List System One Judge opportunities
+     * @description List latest judge versions that a background assessment recommends running with the System One Judge, with measured agreement against the Agent Judge and estimated model cost reduction on accepted comparisons. Accept one with the apply route; recommendations are tied to the exact judge version and assessment.
+     */
+    get: operations["getV1ProjectsByProjectIdJudgesSystem-one-judge-opportunities"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/projects/{projectId}/judges/system-one-judge-opportunities/apply": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Apply System One Judge opportunity
+     * @description Accept one recommendation: attach the assessment's preprocessing script to the judge version, turn on the System One Judge for it, and, when auto_apply_enabled is given, save whether later recommendations for this judge turn on automatically. Fails with 409 if the version already has a preprocessing script and 404 if the recommendation no longer exists.
+     */
+    post: operations["postV1ProjectsByProjectIdJudgesSystem-one-judge-opportunitiesApply"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1124,13 +1224,13 @@ export interface paths {
     };
     /**
      * List scheduled tasks
-     * @description List a project's scheduled tasks, including their saved instructions, schedule, and Slack delivery.
+     * @description List a project's scheduled tasks, including their saved instructions, environments, schedule, and Slack delivery.
      */
     get: operations["getV1ProjectsByProjectIdScheduled-tasks"];
     put?: never;
     /**
      * Create a scheduled task
-     * @description Create a scheduled task: saved instructions that run as an agent on a schedule or on demand, optionally with Slack delivery.
+     * @description Create a scheduled task: saved instructions that run as an agent on a schedule or on demand, optionally limited to some environments and with Slack delivery.
      */
     post: operations["postV1ProjectsByProjectIdScheduled-tasks"];
     delete?: never;
@@ -1148,7 +1248,7 @@ export interface paths {
     };
     /**
      * Get a scheduled task
-     * @description Get one scheduled task, including the saved instructions used for future runs, its schedule, and its Slack delivery.
+     * @description Get one scheduled task, including the saved instructions used for future runs, its environments, its schedule, and its Slack delivery.
      */
     get: operations["getV1ProjectsByProjectIdScheduled-tasksByTaskId"];
     put?: never;
@@ -1158,7 +1258,7 @@ export interface paths {
     head?: never;
     /**
      * Update a scheduled task
-     * @description Update a scheduled task's name, description, instructions, schedule, execution mode, write-tool approval mode, or Slack delivery. The task's owner or an organization admin may update it.
+     * @description Update a scheduled task's name, description, instructions, schedule, execution mode, write-tool approval mode, environments, or Slack delivery. The task's owner or an organization admin may update it.
      */
     patch: operations["patchV1ProjectsByProjectIdScheduled-tasksByTaskId"];
     trace?: never;
@@ -1666,7 +1766,7 @@ export interface paths {
     put?: never;
     /**
      * Start a test run
-     * @description Runs the test suite's latest published version over the cases the filter selects; each case is scored by the checks in its expected. Run your agent once per returned case on your normal tracer, with judgment.test.run_id and judgment.test.case_id set; traces are attached and scored as they arrive. With stored_traces, each case's stored trace (metadata.trace_id) is scored instead, without running the agent.
+     * @description Runs the test suite's latest published version over the cases the filter selects; each case is scored by the checks in its expected. Run your agent once per returned case on your normal tracer, with judgment.test.run_id and judgment.test.case_id set; traces are attached and scored as they arrive. With stored_traces, each case's stored trace (metadata.trace_id) is scored instead, without running the agent. Where test environments are enabled, each case also carries the environment it names in metadata.environment, and environments holds their definitions.
      */
     post: operations["postV1ProjectsByProjectIdTest-suitesByTestSuiteIdRuns"];
     delete?: never;
@@ -1687,6 +1787,26 @@ export interface paths {
      * @description The run and how many of its cases have an output, are scored and passed.
      */
     get: operations["getV1ProjectsByProjectIdTest-suitesRunsByRunId"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/projects/{projectId}/test-suites/runs/{runId}/compare": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Compare a test run with a baseline
+     * @description Each metric's value in the run against a baseline run of the same test suite, the pass rate in each, and the cases that changed between passing and failing, over the cases scored in both. The baseline is the one the run started with unless baseline_run_id names another.
+     */
+    get: operations["getV1ProjectsByProjectIdTest-suitesRunsByRunIdCompare"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2016,7 +2136,12 @@ export interface components {
     ConversationReasoning: {
       /** @constant */
       type: "reasoning";
+      /** @description The reasoning as the provider showed it, often a summary */
       text: string;
+      /** @description The provider's ID for the reasoning, such as OpenAI's rs_ ID */
+      id?: string;
+      /** @description The provider's encrypted reasoning, sent back unchanged so the model can continue from it: OpenAI's encrypted_content or Anthropic's thinking signature */
+      encrypted_content?: string;
     };
     ConversationCustomItem: {
       /** @constant */
@@ -2053,7 +2178,7 @@ export interface components {
     };
     /** @description One model call, sent as JSON text in the judgment.conversation.observation span attribute */
     ConversationObservation: {
-      /** @description The thread of context the call belongs to; defaults to the span's judgment.session_id */
+      /** @description The thread of context the call belongs to; defaults to the span's judgment.conversation_id */
       conversation_id?: string;
       /** @description The customer the call ran for; defaults to the span's judgment.customer_id */
       customer_id?: string;
@@ -2080,6 +2205,22 @@ export interface components {
       metadata?: {
         [key: string]: components["schemas"]["ConversationJson"];
       };
+    };
+    ClaimApiKeyRequest: {
+      code: string;
+    };
+    ClaimApiKeyResponse: {
+      organization_id: string;
+      name: string;
+      api_key: string;
+    };
+    ClaimIngestApiKeyRequest: {
+      code: string;
+    };
+    ClaimIngestApiKeyResponse: {
+      organization_id: string;
+      name: string;
+      api_key: string;
     };
     AddProjectRequest: {
       project_name: string;
@@ -2379,7 +2520,6 @@ export interface components {
             };
             metadata?: {
               evaluation_model?: string;
-              evaluation_reasoning_level?: "lite" | "normal" | "high";
             };
             error?: string | null;
           } & {
@@ -2403,7 +2543,6 @@ export interface components {
             };
             metadata?: {
               evaluation_model?: string;
-              evaluation_reasoning_level?: "lite" | "normal" | "high";
             };
             error?: string | null;
           } & {
@@ -2423,7 +2562,6 @@ export interface components {
             };
             metadata?: {
               evaluation_model?: string;
-              evaluation_reasoning_level?: "lite" | "normal" | "high";
             };
             error?: string | null;
           } & {
@@ -2483,7 +2621,6 @@ export interface components {
             };
             metadata?: {
               evaluation_model?: string;
-              evaluation_reasoning_level?: "lite" | "normal" | "high";
             };
             error?: string | null;
           } & {
@@ -2507,7 +2644,6 @@ export interface components {
             };
             metadata?: {
               evaluation_model?: string;
-              evaluation_reasoning_level?: "lite" | "normal" | "high";
             };
             error?: string | null;
           } & {
@@ -2527,7 +2663,6 @@ export interface components {
             };
             metadata?: {
               evaluation_model?: string;
-              evaluation_reasoning_level?: "lite" | "normal" | "high";
             };
             error?: string | null;
           } & {
@@ -3190,6 +3325,8 @@ export interface components {
           op: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "in" | "not_in";
           /** @description Passes when output <op> expected. */
           expected: unknown;
+          /** @description Why the check expects this value, shown next to its verdict. Judges never read it. */
+          rationale?: string;
         };
       };
       tags: string[];
@@ -3224,6 +3361,8 @@ export interface components {
           op: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "in" | "not_in";
           /** @description Passes when output <op> expected. */
           expected: unknown;
+          /** @description Why the check expects this value, shown next to its verdict. Judges never read it. */
+          rationale?: string;
         };
       };
       tags?: string[];
@@ -3267,8 +3406,37 @@ export interface components {
        * @enum {string}
        */
       trigger: "manual" | "ci" | "schedule" | "api";
+      /** @description The run this run's metrics and pass rate are compared against: a run of this test suite, or the newest fully scored run of every case, not a rescore, whose candidate starts with a prefix, such as main-. A prefix no run matches leaves the run without a baseline. */
+      baseline?:
+        | {
+            /** Format: uuid */
+            run_id: string;
+          }
+        | {
+            candidate_prefix: string;
+          };
       /** @description Score what each case stores instead of running the agent: the trace in its metadata.trace_id, the conversation in its metadata.conversation_id, or both. Every published case needs one that is in this project. A case with only a conversation can only use conversation judges. */
       stored_traces?: boolean;
+    };
+    /** @description Data only, never code. Do not store credentials in it. */
+    TestEnvironmentDefinition: {
+      /** @description Canned results by tool name; the first rule that matches a call answers it. */
+      tools?: {
+        [key: string]: {
+          /** @description Arguments a call must have for the rule to answer it; omit to answer every call. */
+          match?: {
+            [key: string]: unknown;
+          };
+          /** @description What the tool returns in place of running. */
+          return: unknown;
+        }[];
+      };
+      /** @description Changes to the agent's seed data, in whatever shape its test runner applies. */
+      seed?: {
+        [key: string]: unknown;
+      };
+      /** @description The environment version this one was built on, as name@version. */
+      extends?: string;
     };
     StartTestRunResponse: {
       /** Format: uuid */
@@ -3284,7 +3452,15 @@ export interface components {
         headers: {
           [key: string]: string;
         };
+        environment?: string | null;
       }[];
+      /** @description The test environments the run's cases name, by name@version. Present only when test environments are enabled. */
+      environments?: {
+        [key: string]: {
+          description: string | null;
+          definition: components["schemas"]["TestEnvironmentDefinition"];
+        };
+      };
     };
     TestRun: {
       /** Format: uuid */
@@ -3294,6 +3470,7 @@ export interface components {
       /** @description The test suite version whose cases and checks the run uses. */
       test_suite_version: number;
       scored_from_run_id: string | null;
+      baseline_run_id: string | null;
       candidate: string | null;
       candidate_meta: {
         [key: string]: unknown;
@@ -3315,6 +3492,55 @@ export interface components {
       runs: components["schemas"]["TestRun"][];
       next_offset: number | null;
     };
+    TestRunComparison: {
+      /** Format: uuid */
+      run_id: string;
+      /** Format: uuid */
+      baseline_run_id: string;
+      /** @description Cases scored in both runs. Only these are compared, so runs over different cases compare the cases they share. */
+      cases_compared: number;
+      /** @description The fraction of compared cases that passed in each run, over cases that passed or failed in both; NULL when there are none. */
+      pass_rate: {
+        value: number | null;
+        baseline_value: number | null;
+      };
+      /** @description Each metric both runs have, rolled up over the cases that have it in both. */
+      metrics: {
+        name: string;
+        /**
+         * @description How case values become the run value: p50 for duration_ms, sum for cost_usd and total_tokens, mean for every other metric.
+         * @default sum
+         * @enum {string}
+         */
+        rollup: "sum" | "mean" | "p50";
+        /** @description Compared cases that have the metric in both runs. */
+        cases_compared: number;
+        value: number;
+        baseline_value: number;
+        /** @description value minus baseline_value. */
+        delta: number;
+        delta_pct: number | null;
+      }[];
+      /** @description Cases that passed in the baseline and fail in the run. */
+      newly_failing: string[];
+      /** @description Cases that failed in the baseline and pass in the run. */
+      newly_passing: string[];
+      cases: {
+        /** Format: uuid */
+        case_id: string;
+        passed: boolean | null;
+        baseline_passed: boolean | null;
+        metrics: {
+          [key: string]: {
+            value: number;
+            baseline_value: number;
+            /** @description value minus baseline_value. */
+            delta: number;
+            delta_pct: number | null;
+          };
+        };
+      }[];
+    };
     TestResultsResponse: {
       results: {
         /** Format: uuid */
@@ -3323,6 +3549,10 @@ export interface components {
         conversation_id: string | null;
         scored_at: string | null;
         passed: boolean | null;
+        /** @description The case's numbers by metric name: the built-ins measured on its conversation (duration_ms, cost_usd, total_tokens, llm_calls, tool_calls) or else on its trace (duration_ms, cost_usd), stored as its judges finish, and any its code judges recorded. A built-in name wins over a judge's. */
+        metrics: {
+          [key: string]: number;
+        };
         checks: {
           /**
            * Format: uuid
@@ -3339,6 +3569,7 @@ export interface components {
           op: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "in" | "not_in";
           /** @description The golden value. */
           expected: unknown;
+          rationale: string | null;
           /** @description What the judge returned; NULL when it errored. */
           judge_output: unknown;
           passed: boolean;
@@ -3348,6 +3579,7 @@ export interface components {
           metrics: {
             [key: string]: number;
           };
+          duration_ms: number | null;
         }[];
         /** @description Checks in the case's expected that have no result yet. */
         pending_checks: {
@@ -3367,12 +3599,27 @@ export interface components {
             | "running"
             | "completed"
             | "error"
-            | "cancelled";
+            | "cancelled"
+            | "skipped";
           queued_at: string | null;
           started_at: string | null;
           error_message: string | null;
         }[];
       }[];
+      run_duration_ms: number | null;
+      /** @description Each metric across every case of the run that has it, by metric name, whatever the page or filter. Percentiles are nearest rank. */
+      metrics: {
+        [key: string]: {
+          /** @description Cases that have the metric. */
+          count: number;
+          mean: number;
+          sum: number;
+          min: number;
+          p50: number;
+          p95: number;
+          max: number;
+        };
+      };
       next_offset: number | null;
     };
     ScoreTestRunResponse: {
@@ -3423,6 +3670,54 @@ export interface operations {
       };
     };
     responses: never;
+  };
+  "postV1Api-keysClaim": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ClaimApiKeyRequest"];
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ClaimApiKeyResponse"];
+        };
+      };
+    };
+  };
+  "postV1Ingest-api-keysClaim": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ClaimIngestApiKeyRequest"];
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ClaimIngestApiKeyResponse"];
+        };
+      };
+    };
   };
   getV1Organizations: {
     parameters: {
@@ -3804,9 +4099,14 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": {
-          /** @description The historical trace to extract evidence from */
-          trace_id: string;
-          /** @description A complete JavaScript function expression: async ({ traceId, sql }) => { ... }. Return JSON evidence; throw when validation fails. */
+          /** @description Identifier of the trace, session, or conversation selected by kind */
+          target_id: string;
+          /**
+           * @description Whether target_id identifies a trace, a complete session, or a whole conversation
+           * @enum {string}
+           */
+          kind: "trace" | "session" | "conversation";
+          /** @description A complete JavaScript function expression: async ({ targetId, sql }) => { ... }. Runs once for the whole target. Return JSON evidence; throw when validation fails. */
           source_code: string;
           /**
            * Format: uuid
@@ -3849,7 +4149,9 @@ export interface operations {
             judge_minor_version: number;
             /** @enum {string} */
             score_type: "binary" | "categorical";
-            trace_id: string;
+            target_id: string;
+            /** @enum {string} */
+            kind: "trace" | "session" | "conversation";
             result:
               | {
                   /** @constant */
@@ -3925,12 +4227,24 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": {
-          /** @description The historical trace to extract evidence from */
-          trace_id: string;
-          /** @description A complete JavaScript function expression: async ({ traceId, sql }) => { ... }. Return JSON evidence; throw when validation fails. */
-          source_code: string;
-        };
+        "application/json":
+          | {
+              /** @description Identifier of the trace, session, or conversation selected by kind */
+              target_id: string;
+              /**
+               * @description Whether target_id identifies a trace, a complete session, or a whole conversation
+               * @enum {string}
+               */
+              kind: "trace" | "session" | "conversation";
+              /** @description A complete JavaScript function expression: async ({ targetId, sql }) => { ... }. Runs once for the whole target. Return JSON evidence; throw when validation fails. */
+              source_code: string;
+            }
+          | {
+              /** @description Legacy trace ID. Use target_id and kind for new requests. */
+              trace_id: string;
+              /** @description A complete JavaScript function expression: async ({ targetId, sql }) => { ... }. Runs once for the whole target. Return JSON evidence; throw when validation fails. */
+              source_code: string;
+            };
       };
     };
     responses: {
@@ -3941,6 +4255,9 @@ export interface operations {
         };
         content: {
           "application/json": {
+            target_id: string;
+            /** @enum {string} */
+            kind: "trace" | "session" | "conversation";
             result:
               | {
                   /** @constant */
@@ -5523,13 +5840,14 @@ export interface operations {
   getV1ProjectsByProjectIdIssues: {
     parameters: {
       query?: {
-        evidence_source?: "traces" | "conversations";
+        evidence_source?: "traces" | "conversations" | "self_reports";
         user_status?:
           | "needs_review"
           | "ignored"
           | "resolved"
           | "merged"
-          | "monitored";
+          | "monitored"
+          | "fix_in_progress";
         production_activity?: "new" | "ongoing" | "increasing" | "recurring";
         priority?: "low" | "medium" | "high" | "critical";
         offset?: number;
@@ -5567,7 +5885,8 @@ export interface operations {
                 | "ignored"
                 | "resolved"
                 | "merged"
-                | "monitored";
+                | "monitored"
+                | "fix_in_progress";
               /** @enum {string} */
               production_activity:
                 | "new"
@@ -5577,8 +5896,8 @@ export interface operations {
               first_seen_at: string | null;
               last_seen_at: string | null;
               /** @enum {string} */
-              evidence_source: "traces" | "conversations";
-              /** @description Distinct retained traces or conversations the issue cites, counted once per parent. */
+              evidence_source: "traces" | "conversations" | "self_reports";
+              /** @description Distinct retained traces or conversations the issue cites, counted once per parent, plus one for each cited self-report. */
               evidence_count: number;
               agent_reasoning: string | null;
               monitoring_judge_id: string | null;
@@ -5619,7 +5938,7 @@ export interface operations {
           production_activity?: "new" | "ongoing" | "increasing" | "recurring";
           /** @description 1–3 Markdown bullets suggesting evidence-backed remediation. Omit repeated evidence and claims of an exact cause or fix. */
           agent_reasoning?: string | null;
-          /** @description For conversation issues, cite each parent with type conversation and conversation_id; localize with type conversation-item, conversation_id, and the full item_hash when useful. Conversation labels and quotes are optional. Include judge/label citations when they support the finding and explain their observed conversation verdicts in the diagnosis. For trace issues, cite every supporting trace with a one-sentence failure description in its `label` field and an optional short quote. Add a span or trace-behavior citation for each contributing location, using the same trace_id and real span_id when available; use trace-only evidence only when no deeper location is reliable. For contributing label or judge signals, include their citation with the stable name in its `label` field and matching trace-behavior verdicts with tool-returned behavior_id/judge_id and value. Cite the label itself with type "behavior" (behavior_id) and its verdict on a trace with type "trace-behavior". Put changing metrics and confidence in impact_summary. */
+          /** @description For conversation issues, cite each parent with type conversation and conversation_id; localize with type conversation-item, conversation_id, and the full item_hash when useful. Conversation labels and quotes are optional. Include judge/label citations when they support the finding and explain their observed conversation verdicts in the diagnosis. For trace issues, cite every supporting trace with a one-sentence failure description in its `label` field and an optional short quote. Add a span or trace-behavior citation for each contributing location, using the same trace_id and real span_id when available; use trace-only evidence only when no deeper location is reliable. For contributing label or judge signals, include their citation with the stable name in its `label` field and matching trace-behavior verdicts with tool-returned behavior_id/judge_id and value. Cite the label itself with type "behavior" (behavior_id) and its verdict on a trace with type "trace-behavior". Cite each agent self-report with type "self-report" and the report_id from list_self_reports, not the trace of the run that filed it, which would count that run twice; self-reports alone are enough evidence for an issue. Put changing metrics and confidence in impact_summary. */
           cited_items: ({
             type: string;
           } & {
@@ -5648,7 +5967,7 @@ export interface operations {
   getV1ProjectsByProjectIdIssuesByIssueId: {
     parameters: {
       query?: {
-        evidence_source?: "traces" | "conversations";
+        evidence_source?: "traces" | "conversations" | "self_reports";
       };
       header?: never;
       path: {
@@ -5684,7 +6003,8 @@ export interface operations {
                 | "ignored"
                 | "resolved"
                 | "merged"
-                | "monitored";
+                | "monitored"
+                | "fix_in_progress";
               /** @enum {string} */
               production_activity:
                 | "new"
@@ -5694,8 +6014,8 @@ export interface operations {
               first_seen_at: string | null;
               last_seen_at: string | null;
               /** @enum {string} */
-              evidence_source: "traces" | "conversations";
-              /** @description Distinct retained traces or conversations the issue cites, counted once per parent. */
+              evidence_source: "traces" | "conversations" | "self_reports";
+              /** @description Distinct retained traces or conversations the issue cites, counted once per parent, plus one for each cited self-report. */
               evidence_count: number;
               agent_reasoning: string | null;
               monitoring_judge_id: string | null;
@@ -5711,6 +6031,8 @@ export interface operations {
               cited_items_total: number;
               /** @description Recorded events; events holds the newest 50 */
               events_total: number;
+              /** @description When the current fix shipped; null when no fix has shipped since the last start or return to review */
+              fix_shipped_at: string | null;
               events: {
                 id: string;
                 issue_id: string;
@@ -5728,7 +6050,9 @@ export interface operations {
                   | "comment"
                   | "coding_handoff"
                   | "property_changed"
-                  | "monitored";
+                  | "monitored"
+                  | "fix_started"
+                  | "fix_shipped";
                 message: string | null;
                 metadata: {
                   [key: string]: unknown;
@@ -5768,7 +6092,7 @@ export interface operations {
           production_activity?: "new" | "ongoing" | "increasing" | "recurring";
           /** @description 1–3 Markdown bullets suggesting evidence-backed remediation. Omit repeated evidence and claims of an exact cause or fix. */
           agent_reasoning?: string | null;
-          /** @description For conversation issues, cite each parent with type conversation and conversation_id; localize with type conversation-item, conversation_id, and the full item_hash when useful. Conversation labels and quotes are optional. Include judge/label citations when they support the finding and explain their observed conversation verdicts in the diagnosis. For trace issues, cite every supporting trace with a one-sentence failure description in its `label` field and an optional short quote. Add a span or trace-behavior citation for each contributing location, using the same trace_id and real span_id when available; use trace-only evidence only when no deeper location is reliable. For contributing label or judge signals, include their citation with the stable name in its `label` field and matching trace-behavior verdicts with tool-returned behavior_id/judge_id and value. Cite the label itself with type "behavior" (behavior_id) and its verdict on a trace with type "trace-behavior". Put changing metrics and confidence in impact_summary. */
+          /** @description For conversation issues, cite each parent with type conversation and conversation_id; localize with type conversation-item, conversation_id, and the full item_hash when useful. Conversation labels and quotes are optional. Include judge/label citations when they support the finding and explain their observed conversation verdicts in the diagnosis. For trace issues, cite every supporting trace with a one-sentence failure description in its `label` field and an optional short quote. Add a span or trace-behavior citation for each contributing location, using the same trace_id and real span_id when available; use trace-only evidence only when no deeper location is reliable. For contributing label or judge signals, include their citation with the stable name in its `label` field and matching trace-behavior verdicts with tool-returned behavior_id/judge_id and value. Cite the label itself with type "behavior" (behavior_id) and its verdict on a trace with type "trace-behavior". Cite each agent self-report with type "self-report" and the report_id from list_self_reports, not the trace of the run that filed it, which would count that run twice; self-reports alone are enough evidence for an issue. Put changing metrics and confidence in impact_summary. */
           cited_items?: ({
             type: string;
           } & {
@@ -5809,7 +6133,8 @@ export interface operations {
                 | "ignored"
                 | "resolved"
                 | "merged"
-                | "monitored";
+                | "monitored"
+                | "fix_in_progress";
               /** @enum {string} */
               production_activity:
                 | "new"
@@ -5819,8 +6144,8 @@ export interface operations {
               first_seen_at: string | null;
               last_seen_at: string | null;
               /** @enum {string} */
-              evidence_source: "traces" | "conversations";
-              /** @description Distinct retained traces or conversations the issue cites, counted once per parent. */
+              evidence_source: "traces" | "conversations" | "self_reports";
+              /** @description Distinct retained traces or conversations the issue cites, counted once per parent, plus one for each cited self-report. */
               evidence_count: number;
               agent_reasoning: string | null;
               monitoring_judge_id: string | null;
@@ -5971,7 +6296,31 @@ export interface operations {
                   is_latest: boolean;
                   is_production: boolean;
                   optimistic_eval_enabled: boolean;
+                  /** @description Preset the prompt judge runs; null when it runs a model profile or is another judge type */
                   reasoning_level: ("lite" | "normal" | "high") | null;
+                  /** @description Preset or model the prompt judge runs; null for other judge types */
+                  runtime_profile:
+                    | (
+                        | {
+                            id: string;
+                            /** @constant */
+                            is_preset: true;
+                            /** @enum {string} */
+                            name: "lite" | "normal" | "high";
+                            description: string;
+                          }
+                        | {
+                            id: string;
+                            /** @constant */
+                            is_preset: false;
+                            name: string;
+                            description: string;
+                            model: string;
+                            /** @enum {string} */
+                            reasoning_effort: "low" | "medium" | "high";
+                          }
+                      )
+                    | null;
                   /** @description Labels this judge can apply. For binary judges, true means the judge applied its label, which the app shows under the judge's name. false means no label was applied. For classification judges, the value is the label, meaning the chosen option. */
                   outputs: {
                     behavior_id: string;
@@ -6216,7 +6565,14 @@ export interface operations {
                     online_evaluation_mode: "continuous" | "on_demand";
                     /** @description Percent of matching traces (or sessions, with session scoring on) scored, including evaluations requested on traces. */
                     online_sampling_rate: number;
-                    online_span_triggers: {
+                    /**
+                     * @description Run conditions; omit to score all eligible traces.
+                     * @default {
+                     *       "kind": "and",
+                     *       "conditions": []
+                     *     }
+                     */
+                    online_span_triggers?: {
                       /** @enum {string} */
                       kind: "and" | "or";
                       conditions: unknown[];
@@ -6237,11 +6593,13 @@ export interface operations {
                    */
                   description?: string | null;
                   /**
-                   * @description Reasoning level for the Agent judge runtime
-                   * @default lite
+                   * @description Preset the Agent judge runs when runtimeProfileId is omitted: lite, normal, or high (the default)
+                   * @default high
                    * @enum {string}
                    */
                   reasoningLevel?: "lite" | "normal" | "high";
+                  /** @description Runtime profile the Agent judge runs, a preset or a model at a reasoning effort, from list_judge_runtime_profiles. Wins over reasoningLevel */
+                  runtimeProfileId?: string;
                   /** @default 0 */
                   minScore?: number;
                   /** @default 1 */
@@ -6260,143 +6618,282 @@ export interface operations {
                  * @constant
                  */
                 judgeType: "custom";
-                initialVersion: {
-                  actionConfig?: {
-                    action_groups: {
-                      id: string;
-                      /** @description Action group display name; an empty string uses Action group 1, 2, etc. */
-                      name: string;
-                      enabled: boolean;
-                      /** @description Empty runs the group in every environment */
-                      environment_names: string[];
-                      /** @description Judge result that runs the group. Categorical groups run when the result is any listed output name. */
-                      when:
-                        | {
-                            /** @constant */
-                            kind: "any";
-                          }
-                        | {
-                            /** @constant */
-                            kind: "binary";
-                            value: boolean;
-                          }
-                        | {
-                            /** @constant */
-                            kind: "categorical";
-                            values: string[];
-                          }
-                        | {
-                            /** @constant */
-                            kind: "numeric";
-                            /** @enum {string} */
-                            operator: "lt" | "lte" | "eq" | "gte" | "gt";
-                            value: number;
+                /** @description Categorical with at least two outputs. A function judge (config.functionSource) may instead be binary or numeric, with no outputs. */
+                initialVersion:
+                  | {
+                      actionConfig?: {
+                        action_groups: {
+                          id: string;
+                          /** @description Action group display name; an empty string uses Action group 1, 2, etc. */
+                          name: string;
+                          enabled: boolean;
+                          /** @description Empty runs the group in every environment */
+                          environment_names: string[];
+                          /** @description Judge result that runs the group. Categorical groups run when the result is any listed output name. */
+                          when:
+                            | {
+                                /** @constant */
+                                kind: "any";
+                              }
+                            | {
+                                /** @constant */
+                                kind: "binary";
+                                value: boolean;
+                              }
+                            | {
+                                /** @constant */
+                                kind: "categorical";
+                                values: string[];
+                              }
+                            | {
+                                /** @constant */
+                                kind: "numeric";
+                                /** @enum {string} */
+                                operator: "lt" | "lte" | "eq" | "gte" | "gt";
+                                value: number;
+                              };
+                          frequency: {
+                            count: number;
+                            window_seconds: number;
                           };
-                      frequency: {
-                        count: number;
-                        window_seconds: number;
+                          cooldown_seconds: number;
+                          actions: (
+                            | {
+                                id: string;
+                                enabled: boolean;
+                                /** @constant */
+                                type: "webhook";
+                                config: {
+                                  url: string;
+                                  secret: string;
+                                };
+                              }
+                            | {
+                                id: string;
+                                enabled: boolean;
+                                /** @constant */
+                                type: "email";
+                                config: {
+                                  email_address: string;
+                                };
+                              }
+                            | {
+                                id: string;
+                                enabled: boolean;
+                                /** @constant */
+                                type: "slack";
+                                config: {
+                                  team_id?: string;
+                                  channel_id?: string;
+                                  message?: string;
+                                  custom_attribute_keys?: string[];
+                                };
+                              }
+                            | {
+                                id: string;
+                                enabled: boolean;
+                                /** @constant */
+                                type: "dataset";
+                                config: {
+                                  dataset_id: string;
+                                };
+                              }
+                            | {
+                                id: string;
+                                enabled: boolean;
+                                /** @constant */
+                                type: "run_behavior";
+                                config: {
+                                  judge_ids: string[];
+                                };
+                              }
+                          )[];
+                        }[];
+                      } | null;
+                      /** @constant */
+                      scoreType: "categorical";
+                      outputs: {
+                        name: string;
+                        description: string;
+                      }[];
+                      advancedSettings?: {
+                        /** @description null leaves on-demand evaluation unconfigured; online evaluation requires [] for All or selected names. */
+                        online_environment_names: string[] | null;
+                        /**
+                         * @description continuous checks new traces; on_demand checks only traces evaluations are requested on. Both apply environments, run conditions, and sampling.
+                         * @enum {string}
+                         */
+                        online_evaluation_mode: "continuous" | "on_demand";
+                        /** @description Percent of matching traces (or sessions, with session scoring on) scored, including evaluations requested on traces. */
+                        online_sampling_rate: number;
+                        /**
+                         * @description Run conditions; omit to score all eligible traces.
+                         * @default {
+                         *       "kind": "and",
+                         *       "conditions": []
+                         *     }
+                         */
+                        online_span_triggers?: {
+                          /** @enum {string} */
+                          kind: "and" | "or";
+                          conditions: unknown[];
+                        };
+                        online_session_scoring: boolean;
+                        session_evaluation_count_enabled?: boolean | null;
+                        session_evaluation_idle_enabled?: boolean | null;
+                        session_evaluation_min_candidate_traces?: number | null;
+                        session_evaluation_max_wait_minutes?: number | null;
                       };
-                      cooldown_seconds: number;
-                      actions: (
-                        | {
-                            id: string;
-                            enabled: boolean;
-                            /** @constant */
-                            type: "webhook";
-                            config: {
-                              url: string;
-                              secret: string;
-                            };
-                          }
-                        | {
-                            id: string;
-                            enabled: boolean;
-                            /** @constant */
-                            type: "email";
-                            config: {
-                              email_address: string;
-                            };
-                          }
-                        | {
-                            id: string;
-                            enabled: boolean;
-                            /** @constant */
-                            type: "slack";
-                            config: {
-                              team_id?: string;
-                              channel_id?: string;
-                              message?: string;
-                              custom_attribute_keys?: string[];
-                            };
-                          }
-                        | {
-                            id: string;
-                            enabled: boolean;
-                            /** @constant */
-                            type: "dataset";
-                            config: {
-                              dataset_id: string;
-                            };
-                          }
-                        | {
-                            id: string;
-                            enabled: boolean;
-                            /** @constant */
-                            type: "run_behavior";
-                            config: {
-                              judge_ids: string[];
-                            };
-                          }
-                      )[];
-                    }[];
-                  } | null;
-                  /** @constant */
-                  scoreType: "categorical";
-                  outputs: {
-                    name: string;
-                    description: string;
-                  }[];
-                  advancedSettings?: {
-                    /** @description null leaves on-demand evaluation unconfigured; online evaluation requires [] for All or selected names. */
-                    online_environment_names: string[] | null;
-                    /**
-                     * @description continuous checks new traces; on_demand checks only traces evaluations are requested on. Both apply environments, run conditions, and sampling.
-                     * @enum {string}
-                     */
-                    online_evaluation_mode: "continuous" | "on_demand";
-                    /** @description Percent of matching traces (or sessions, with session scoring on) scored, including evaluations requested on traces. */
-                    online_sampling_rate: number;
-                    online_span_triggers: {
+                    }
+                  | {
+                      actionConfig?: {
+                        action_groups: {
+                          id: string;
+                          /** @description Action group display name; an empty string uses Action group 1, 2, etc. */
+                          name: string;
+                          enabled: boolean;
+                          /** @description Empty runs the group in every environment */
+                          environment_names: string[];
+                          /** @description Judge result that runs the group. Categorical groups run when the result is any listed output name. */
+                          when:
+                            | {
+                                /** @constant */
+                                kind: "any";
+                              }
+                            | {
+                                /** @constant */
+                                kind: "binary";
+                                value: boolean;
+                              }
+                            | {
+                                /** @constant */
+                                kind: "categorical";
+                                values: string[];
+                              }
+                            | {
+                                /** @constant */
+                                kind: "numeric";
+                                /** @enum {string} */
+                                operator: "lt" | "lte" | "eq" | "gte" | "gt";
+                                value: number;
+                              };
+                          frequency: {
+                            count: number;
+                            window_seconds: number;
+                          };
+                          cooldown_seconds: number;
+                          actions: (
+                            | {
+                                id: string;
+                                enabled: boolean;
+                                /** @constant */
+                                type: "webhook";
+                                config: {
+                                  url: string;
+                                  secret: string;
+                                };
+                              }
+                            | {
+                                id: string;
+                                enabled: boolean;
+                                /** @constant */
+                                type: "email";
+                                config: {
+                                  email_address: string;
+                                };
+                              }
+                            | {
+                                id: string;
+                                enabled: boolean;
+                                /** @constant */
+                                type: "slack";
+                                config: {
+                                  team_id?: string;
+                                  channel_id?: string;
+                                  message?: string;
+                                  custom_attribute_keys?: string[];
+                                };
+                              }
+                            | {
+                                id: string;
+                                enabled: boolean;
+                                /** @constant */
+                                type: "dataset";
+                                config: {
+                                  dataset_id: string;
+                                };
+                              }
+                            | {
+                                id: string;
+                                enabled: boolean;
+                                /** @constant */
+                                type: "run_behavior";
+                                config: {
+                                  judge_ids: string[];
+                                };
+                              }
+                          )[];
+                        }[];
+                      } | null;
                       /** @enum {string} */
-                      kind: "and" | "or";
-                      conditions: unknown[];
+                      scoreType: "binary" | "numeric";
+                      advancedSettings?: {
+                        /** @description null leaves on-demand evaluation unconfigured; online evaluation requires [] for All or selected names. */
+                        online_environment_names: string[] | null;
+                        /**
+                         * @description continuous checks new traces; on_demand checks only traces evaluations are requested on. Both apply environments, run conditions, and sampling.
+                         * @enum {string}
+                         */
+                        online_evaluation_mode: "continuous" | "on_demand";
+                        /** @description Percent of matching traces (or sessions, with session scoring on) scored, including evaluations requested on traces. */
+                        online_sampling_rate: number;
+                        /**
+                         * @description Run conditions; omit to score all eligible traces.
+                         * @default {
+                         *       "kind": "and",
+                         *       "conditions": []
+                         *     }
+                         */
+                        online_span_triggers?: {
+                          /** @enum {string} */
+                          kind: "and" | "or";
+                          conditions: unknown[];
+                        };
+                        online_session_scoring: boolean;
+                        session_evaluation_count_enabled?: boolean | null;
+                        session_evaluation_idle_enabled?: boolean | null;
+                        session_evaluation_min_candidate_traces?: number | null;
+                        session_evaluation_max_wait_minutes?: number | null;
+                      };
                     };
-                    online_session_scoring: boolean;
-                    session_evaluation_count_enabled?: boolean | null;
-                    session_evaluation_idle_enabled?: boolean | null;
-                    session_evaluation_min_candidate_traces?: number | null;
-                    session_evaluation_max_wait_minutes?: number | null;
-                  };
-                };
-                config: {
-                  /** @description Base64-encoded tar.gz bundle. Decoded size must be at most 1 MiB. */
-                  bundleBase64: string;
-                  /** @description Path to the Python entrypoint inside the tar.gz bundle */
-                  entrypointPath: string;
-                  /** @description Optional requirements file path inside the bundle */
-                  requirementsPath?: string;
-                  /** @description Python scorer class name exported by the entrypoint */
-                  className: string;
-                  /** @description Input format expected by the Code judge. Defaults to 'example'. */
-                  scorerType?: ("example" | "trace") | null;
-                  /**
-                   * @description judgeval SDK major version targeted by the Code judge
-                   * @default 4
-                   */
-                  sdkVersion?: number;
-                  /** @description Description stored on the Code judge version */
-                  description?: string | null;
-                };
+                config:
+                  | {
+                      /** @description Base64-encoded tar.gz bundle. Decoded size must be at most 1 MiB. */
+                      bundleBase64: string;
+                      /** @description Path to the Python entrypoint inside the tar.gz bundle */
+                      entrypointPath: string;
+                      /** @description Optional requirements file path inside the bundle */
+                      requirementsPath?: string;
+                      /** @description Python scorer class name exported by the entrypoint */
+                      className: string;
+                      /** @description Input format expected by the Code judge. Defaults to 'example'. */
+                      scorerType?: ("example" | "trace") | null;
+                      /**
+                       * @description judgeval SDK major version targeted by the Code judge
+                       * @default 4
+                       */
+                      sdkVersion?: number;
+                      /** @description Description stored on the Code judge version */
+                      description?: string | null;
+                    }
+                  | {
+                      /** @description One Python file defining judge(example), run in Monty. example holds the example's fields, plus example['trace']['spans'] for a trace judge or example['conversation'] (the conversation's model calls and items in order) when conversation is true. Return a value matching the judge's outputs, or a dict with value and optional reason. No classes with inheritance, del, or third-party packages; it is checked at upload. */
+                      functionSource: string;
+                      /** @description Description stored on the Code judge version */
+                      description?: string | null;
+                    };
+                /** @description true grades the whole conversation; false or omitted grades one trace. Fixed for the judge’s lifetime. */
+                conversation?: boolean;
               }
             | {
                 name: string;
@@ -6512,7 +7009,14 @@ export interface operations {
                     online_evaluation_mode: "continuous" | "on_demand";
                     /** @description Percent of matching traces (or sessions, with session scoring on) scored, including evaluations requested on traces. */
                     online_sampling_rate: number;
-                    online_span_triggers: {
+                    /**
+                     * @description Run conditions; omit to score all eligible traces.
+                     * @default {
+                     *       "kind": "and",
+                     *       "conditions": []
+                     *     }
+                     */
+                    online_span_triggers?: {
                       /** @enum {string} */
                       kind: "and" | "or";
                       conditions: unknown[];
@@ -6748,10 +7252,12 @@ export interface operations {
                         /** @description Description stored on the new Agent judge version */
                         description: string | null;
                         /**
-                         * @description Reasoning level for the new Agent judge version
+                         * @description Preset the new Agent judge version runs when runtimeProfileId is omitted: lite, normal, or high. Omit both to keep the judge's current preset or model
                          * @enum {string}
                          */
-                        reasoningLevel: "lite" | "normal" | "high";
+                        reasoningLevel?: "lite" | "normal" | "high";
+                        /** @description Runtime profile the new Agent judge version runs, a preset or a model at a reasoning effort, from list_judge_runtime_profiles. Wins over reasoningLevel */
+                        runtimeProfileId?: string;
                         /** @description Minimum numeric score for the new version */
                         minScore: number;
                         /** @description Maximum numeric score for the new version */
@@ -6890,10 +7396,12 @@ export interface operations {
                         /** @description Description stored on the new Agent judge version */
                         description: string | null;
                         /**
-                         * @description Reasoning level for the new Agent judge version
+                         * @description Preset the new Agent judge version runs when runtimeProfileId is omitted: lite, normal, or high. Omit both to keep the judge's current preset or model
                          * @enum {string}
                          */
-                        reasoningLevel: "lite" | "normal" | "high";
+                        reasoningLevel?: "lite" | "normal" | "high";
+                        /** @description Runtime profile the new Agent judge version runs, a preset or a model at a reasoning effort, from list_judge_runtime_profiles. Wins over reasoningLevel */
+                        runtimeProfileId?: string;
                         /** @description Minimum numeric score for the new version */
                         minScore: number;
                         /** @description Maximum numeric score for the new version */
@@ -7032,10 +7540,12 @@ export interface operations {
                         /** @description Description stored on the new Agent judge version */
                         description: string | null;
                         /**
-                         * @description Reasoning level for the new Agent judge version
+                         * @description Preset the new Agent judge version runs when runtimeProfileId is omitted: lite, normal, or high. Omit both to keep the judge's current preset or model
                          * @enum {string}
                          */
-                        reasoningLevel: "lite" | "normal" | "high";
+                        reasoningLevel?: "lite" | "normal" | "high";
+                        /** @description Runtime profile the new Agent judge version runs, a preset or a model at a reasoning effort, from list_judge_runtime_profiles. Wins over reasoningLevel */
+                        runtimeProfileId?: string;
                         /** @description Minimum numeric score for the new version */
                         minScore: number;
                         /** @description Maximum numeric score for the new version */
@@ -7186,25 +7696,33 @@ export interface operations {
                        */
                       judgeType: "custom";
                       config:
-                        | {
-                            /** @description Base64-encoded tar.gz bundle. Decoded size must be at most 1 MiB. */
-                            bundleBase64: string;
-                            /** @description Path to the Python entrypoint inside the tar.gz bundle */
-                            entrypointPath: string;
-                            /** @description Optional requirements file path inside the bundle */
-                            requirementsPath?: string;
-                            /** @description Python scorer class name exported by the entrypoint */
-                            className: string;
-                            /** @description Input format expected by the Code judge. Defaults to 'example'. */
-                            scorerType?: ("example" | "trace") | null;
-                            /**
-                             * @description judgeval SDK major version targeted by the Code judge
-                             * @default 4
-                             */
-                            sdkVersion?: number;
-                            /** @description Description stored on the Code judge version */
-                            description?: string | null;
-                          }
+                        | (
+                            | {
+                                /** @description Base64-encoded tar.gz bundle. Decoded size must be at most 1 MiB. */
+                                bundleBase64: string;
+                                /** @description Path to the Python entrypoint inside the tar.gz bundle */
+                                entrypointPath: string;
+                                /** @description Optional requirements file path inside the bundle */
+                                requirementsPath?: string;
+                                /** @description Python scorer class name exported by the entrypoint */
+                                className: string;
+                                /** @description Input format expected by the Code judge. Defaults to 'example'. */
+                                scorerType?: ("example" | "trace") | null;
+                                /**
+                                 * @description judgeval SDK major version targeted by the Code judge
+                                 * @default 4
+                                 */
+                                sdkVersion?: number;
+                                /** @description Description stored on the Code judge version */
+                                description?: string | null;
+                              }
+                            | {
+                                /** @description One Python file defining judge(example), run in Monty. example holds the example's fields, plus example['trace']['spans'] for a trace judge or example['conversation'] (the conversation's model calls and items in order) when conversation is true. Return a value matching the judge's outputs, or a dict with value and optional reason. No classes with inheritance, del, or third-party packages; it is checked at upload. */
+                                functionSource: string;
+                                /** @description Description stored on the Code judge version */
+                                description?: string | null;
+                              }
+                          )
                         | {
                             /** @description Existing version whose stored code the new version reuses */
                             sourceVersion: {
@@ -7340,25 +7858,33 @@ export interface operations {
                        */
                       judgeType: "custom";
                       config:
-                        | {
-                            /** @description Base64-encoded tar.gz bundle. Decoded size must be at most 1 MiB. */
-                            bundleBase64: string;
-                            /** @description Path to the Python entrypoint inside the tar.gz bundle */
-                            entrypointPath: string;
-                            /** @description Optional requirements file path inside the bundle */
-                            requirementsPath?: string;
-                            /** @description Python scorer class name exported by the entrypoint */
-                            className: string;
-                            /** @description Input format expected by the Code judge. Defaults to 'example'. */
-                            scorerType?: ("example" | "trace") | null;
-                            /**
-                             * @description judgeval SDK major version targeted by the Code judge
-                             * @default 4
-                             */
-                            sdkVersion?: number;
-                            /** @description Description stored on the Code judge version */
-                            description?: string | null;
-                          }
+                        | (
+                            | {
+                                /** @description Base64-encoded tar.gz bundle. Decoded size must be at most 1 MiB. */
+                                bundleBase64: string;
+                                /** @description Path to the Python entrypoint inside the tar.gz bundle */
+                                entrypointPath: string;
+                                /** @description Optional requirements file path inside the bundle */
+                                requirementsPath?: string;
+                                /** @description Python scorer class name exported by the entrypoint */
+                                className: string;
+                                /** @description Input format expected by the Code judge. Defaults to 'example'. */
+                                scorerType?: ("example" | "trace") | null;
+                                /**
+                                 * @description judgeval SDK major version targeted by the Code judge
+                                 * @default 4
+                                 */
+                                sdkVersion?: number;
+                                /** @description Description stored on the Code judge version */
+                                description?: string | null;
+                              }
+                            | {
+                                /** @description One Python file defining judge(example), run in Monty. example holds the example's fields, plus example['trace']['spans'] for a trace judge or example['conversation'] (the conversation's model calls and items in order) when conversation is true. Return a value matching the judge's outputs, or a dict with value and optional reason. No classes with inheritance, del, or third-party packages; it is checked at upload. */
+                                functionSource: string;
+                                /** @description Description stored on the Code judge version */
+                                description?: string | null;
+                              }
+                          )
                         | {
                             /** @description Existing version whose stored code the new version reuses */
                             sourceVersion: {
@@ -7494,25 +8020,33 @@ export interface operations {
                        */
                       judgeType: "custom";
                       config:
-                        | {
-                            /** @description Base64-encoded tar.gz bundle. Decoded size must be at most 1 MiB. */
-                            bundleBase64: string;
-                            /** @description Path to the Python entrypoint inside the tar.gz bundle */
-                            entrypointPath: string;
-                            /** @description Optional requirements file path inside the bundle */
-                            requirementsPath?: string;
-                            /** @description Python scorer class name exported by the entrypoint */
-                            className: string;
-                            /** @description Input format expected by the Code judge. Defaults to 'example'. */
-                            scorerType?: ("example" | "trace") | null;
-                            /**
-                             * @description judgeval SDK major version targeted by the Code judge
-                             * @default 4
-                             */
-                            sdkVersion?: number;
-                            /** @description Description stored on the Code judge version */
-                            description?: string | null;
-                          }
+                        | (
+                            | {
+                                /** @description Base64-encoded tar.gz bundle. Decoded size must be at most 1 MiB. */
+                                bundleBase64: string;
+                                /** @description Path to the Python entrypoint inside the tar.gz bundle */
+                                entrypointPath: string;
+                                /** @description Optional requirements file path inside the bundle */
+                                requirementsPath?: string;
+                                /** @description Python scorer class name exported by the entrypoint */
+                                className: string;
+                                /** @description Input format expected by the Code judge. Defaults to 'example'. */
+                                scorerType?: ("example" | "trace") | null;
+                                /**
+                                 * @description judgeval SDK major version targeted by the Code judge
+                                 * @default 4
+                                 */
+                                sdkVersion?: number;
+                                /** @description Description stored on the Code judge version */
+                                description?: string | null;
+                              }
+                            | {
+                                /** @description One Python file defining judge(example), run in Monty. example holds the example's fields, plus example['trace']['spans'] for a trace judge or example['conversation'] (the conversation's model calls and items in order) when conversation is true. Return a value matching the judge's outputs, or a dict with value and optional reason. No classes with inheritance, del, or third-party packages; it is checked at upload. */
+                                functionSource: string;
+                                /** @description Description stored on the Code judge version */
+                                description?: string | null;
+                              }
+                          )
                         | {
                             /** @description Existing version whose stored code the new version reuses */
                             sourceVersion: {
@@ -7860,17 +8394,19 @@ export interface operations {
                     categoryIds?: string[];
                   }
               )[];
-              /** @description Only the fields to change, from the judge type's fields: prompt, description, reasoningLevel, minScore, maxScore for Agent judges; expression for deterministic judges. Code judges: omit to reuse the stored bundle; to upload new code, set bundleBase64, entrypointPath, and className. */
+              /** @description Only the fields to change, from the judge type's fields: prompt, description, reasoningLevel or runtimeProfileId, minScore, maxScore for Agent judges; expression for deterministic judges. Code judges: omit to reuse the stored code; to upload new code, set functionSource, or bundleBase64, entrypointPath, and className. */
               config?: {
                 /** @description Complete prompt for the new version */
                 prompt?: string;
                 /** @description Description stored on the new version */
                 description?: string | null;
                 /**
-                 * @description Reasoning level for the new Agent judge version
+                 * @description Preset the new Agent judge version runs when runtimeProfileId is omitted: lite, normal, or high. Omit both to keep the judge's current preset or model
                  * @enum {string}
                  */
                 reasoningLevel?: "lite" | "normal" | "high";
+                /** @description Runtime profile the new Agent judge version runs, a preset or a model at a reasoning effort, from list_judge_runtime_profiles. Wins over reasoningLevel */
+                runtimeProfileId?: string;
                 /** @description Minimum numeric score for the new version */
                 minScore?: number;
                 /** @description Maximum numeric score for the new version */
@@ -7890,6 +8426,8 @@ export interface operations {
                 scorerType?: "example" | "trace";
                 /** @description judgeval SDK major version targeted by the Code judge */
                 sdkVersion?: number;
+                /** @description One Python file defining judge(example), run in Monty. example holds the example's fields, plus example['trace']['spans'] for a trace judge or example['conversation'] (the conversation's model calls and items in order) when conversation is true. Return a value matching the judge's outputs, or a dict with value and optional reason. No classes with inheritance, del, or third-party packages; it is checked at upload. */
+                functionSource?: string;
                 expression?: unknown;
               };
             };
@@ -8084,13 +8622,15 @@ export interface operations {
               supported: boolean;
               byok_enabled: boolean;
               saas_runtime: boolean;
+              /** @description Configuration incompatibilities. uses_connections means the judge uses selected connections with both connection feature flags enabled; extracted trace evidence cannot replace checks against connected systems. */
               blockers: (
                 | "unsupported_runtime"
                 | "byok_enabled"
                 | "unsupported_judge_type"
                 | "unsupported_output_type"
                 | "missing_categorical_outputs"
-                | "session_scope"
+                | "conversation_scope"
+                | "uses_connections"
               )[];
             };
             judge:
@@ -8224,6 +8764,29 @@ export interface operations {
                   session_evaluation_idle_enabled: boolean | null;
                   session_evaluation_min_candidate_traces: number | null;
                   session_evaluation_max_wait_minutes: number | null;
+                  /** @description Preset or model the prompt judge runs; null for other judge types */
+                  runtime_profile:
+                    | (
+                        | {
+                            id: string;
+                            /** @constant */
+                            is_preset: true;
+                            /** @enum {string} */
+                            name: "lite" | "normal" | "high";
+                            description: string;
+                          }
+                        | {
+                            id: string;
+                            /** @constant */
+                            is_preset: false;
+                            name: string;
+                            description: string;
+                            model: string;
+                            /** @enum {string} */
+                            reasoning_effort: "low" | "medium" | "high";
+                          }
+                      )
+                    | null;
                   /** @constant */
                   execution_mode?: "internal";
                   /**
@@ -8237,6 +8800,7 @@ export interface operations {
                     prompt: string;
                     /** @enum {string} */
                     reasoning_level: "lite" | "normal" | "high";
+                    runtime_profile_id: string | null;
                     min_score: number;
                     max_score: number;
                     threshold: number;
@@ -8372,6 +8936,29 @@ export interface operations {
                   session_evaluation_idle_enabled: boolean | null;
                   session_evaluation_min_candidate_traces: number | null;
                   session_evaluation_max_wait_minutes: number | null;
+                  /** @description Preset or model the prompt judge runs; null for other judge types */
+                  runtime_profile:
+                    | (
+                        | {
+                            id: string;
+                            /** @constant */
+                            is_preset: true;
+                            /** @enum {string} */
+                            name: "lite" | "normal" | "high";
+                            description: string;
+                          }
+                        | {
+                            id: string;
+                            /** @constant */
+                            is_preset: false;
+                            name: string;
+                            description: string;
+                            model: string;
+                            /** @enum {string} */
+                            reasoning_effort: "low" | "medium" | "high";
+                          }
+                      )
+                    | null;
                   /** @constant */
                   execution_mode?: "internal";
                   /**
@@ -8387,6 +8974,8 @@ export interface operations {
                     requirements_path: string | null;
                     scorer_type: ("example" | "trace") | null;
                     sdk_version: number;
+                    /** @description A function judge's Python source, defining judge(example); null for a class judge. */
+                    function_source: string | null;
                     /**
                      * Format: uri
                      * @description Presigned tar.gz bundle URL, present only when include_code_url is true. Download promptly; the URL lasts at most 55 minutes. Extract the archive to read individual source files.
@@ -8524,6 +9113,29 @@ export interface operations {
                   session_evaluation_idle_enabled: boolean | null;
                   session_evaluation_min_candidate_traces: number | null;
                   session_evaluation_max_wait_minutes: number | null;
+                  /** @description Preset or model the prompt judge runs; null for other judge types */
+                  runtime_profile:
+                    | (
+                        | {
+                            id: string;
+                            /** @constant */
+                            is_preset: true;
+                            /** @enum {string} */
+                            name: "lite" | "normal" | "high";
+                            description: string;
+                          }
+                        | {
+                            id: string;
+                            /** @constant */
+                            is_preset: false;
+                            name: string;
+                            description: string;
+                            model: string;
+                            /** @enum {string} */
+                            reasoning_effort: "low" | "medium" | "high";
+                          }
+                      )
+                    | null;
                   /** @constant */
                   execution_mode?: "internal";
                   /**
@@ -8666,6 +9278,29 @@ export interface operations {
                   session_evaluation_idle_enabled: boolean | null;
                   session_evaluation_min_candidate_traces: number | null;
                   session_evaluation_max_wait_minutes: number | null;
+                  /** @description Preset or model the prompt judge runs; null for other judge types */
+                  runtime_profile:
+                    | (
+                        | {
+                            id: string;
+                            /** @constant */
+                            is_preset: true;
+                            /** @enum {string} */
+                            name: "lite" | "normal" | "high";
+                            description: string;
+                          }
+                        | {
+                            id: string;
+                            /** @constant */
+                            is_preset: false;
+                            name: string;
+                            description: string;
+                            model: string;
+                            /** @enum {string} */
+                            reasoning_effort: "low" | "medium" | "high";
+                          }
+                      )
+                    | null;
                   /** @constant */
                   execution_mode: "external";
                   judge_type: null;
@@ -8870,6 +9505,156 @@ export interface operations {
                 )[];
               };
             }[];
+          };
+        };
+      };
+    };
+  };
+  "getV1ProjectsByProjectIdJudgesRuntime-profiles": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            runtime_profiles: (
+              | {
+                  id: string;
+                  /** @constant */
+                  is_preset: true;
+                  name: "lite" | "normal" | "high";
+                  description: string;
+                }
+              | {
+                  id: string;
+                  /** @constant */
+                  is_preset: false;
+                  name: string;
+                  description: string;
+                  model: string;
+                  reasoning_effort: "low" | "medium" | "high";
+                }
+            )[];
+          };
+        };
+      };
+    };
+  };
+  "getV1ProjectsByProjectIdJudgesSystem-one-judge-opportunities": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            opportunities: {
+              judge_id: string;
+              judge_name: string;
+              judge_version_id: string;
+              judge_major_version: number;
+              judge_minor_version: number;
+              /** @description Assessment to pass to the apply call */
+              assessment_version: number;
+              /** @description Why the assessment recommends it */
+              reason: string;
+              /** @description Share of compared traces where it matched the Agent Judge */
+              agreement_percent: number | null;
+              agreement_count: number | null;
+              /** @description Traces compared against the Agent Judge */
+              comparison_count: number;
+              /** @description Estimated model cost reduction versus the Agent Judge, measured on compared traces where the System One Judge result was accepted (traces that fell back are excluded) */
+              cost_reduction_percent: number | null;
+              /** @description Accepted comparisons behind the cost estimate */
+              cost_sample_count: number;
+            }[];
+          };
+        };
+      };
+    };
+  };
+  "postV1ProjectsByProjectIdJudgesSystem-one-judge-opportunitiesApply": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Format: uuid */
+          judge_version_id: string;
+          /** @description The assessment_version of the reviewed recommendation */
+          assessment_version: number;
+          /** @description Whether later recommendations for this judge's new versions turn on automatically; omit to keep the judge's current setting */
+          auto_apply_enabled?: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            judge_version_id: string;
+          };
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
           };
         };
       };
@@ -9350,6 +10135,7 @@ export interface operations {
               mode: "fast" | "deep_research";
               /** @enum {string} */
               tool_permission_mode: "auto_require_permission" | "always_accept";
+              environment_names: string[];
               created_by: string | null;
               created_at: string;
               updated_at: string;
@@ -9427,6 +10213,8 @@ export interface operations {
            * @enum {string}
            */
           tool_permission_mode?: "auto_require_permission" | "always_accept";
+          /** @description Environments the task focuses on. SQL queries and judge score counts leave out other environments, and a few project-wide tools that cannot be narrowed, such as trace health summaries, are unavailable. This narrows results; reads of a specific trace or conversation by ID are not limited. An empty list reads all environments; an empty string selects traces without an environment. */
+          environment_names?: string[];
           /** @description When the task runs on its own. An omitted cadence keeps the one already stored, so a schedule can be turned back on without restating it. */
           schedule?: {
             enabled: boolean;
@@ -9491,6 +10279,7 @@ export interface operations {
               mode: "fast" | "deep_research";
               /** @enum {string} */
               tool_permission_mode: "auto_require_permission" | "always_accept";
+              environment_names: string[];
               created_by: string | null;
               created_at: string;
               updated_at: string;
@@ -9572,6 +10361,7 @@ export interface operations {
               mode: "fast" | "deep_research";
               /** @enum {string} */
               tool_permission_mode: "auto_require_permission" | "always_accept";
+              environment_names: string[];
               created_by: string | null;
               created_at: string;
               updated_at: string;
@@ -9651,6 +10441,8 @@ export interface operations {
            * @enum {string}
            */
           tool_permission_mode?: "auto_require_permission" | "always_accept";
+          /** @description Environments the task focuses on. SQL queries and judge score counts leave out other environments, and a few project-wide tools that cannot be narrowed, such as trace health summaries, are unavailable. This narrows results; reads of a specific trace or conversation by ID are not limited. An empty list reads all environments; an empty string selects traces without an environment. */
+          environment_names?: string[];
           /** @description When the task runs on its own. An omitted cadence keeps the one already stored, so a schedule can be turned back on without restating it. */
           schedule?: {
             enabled: boolean;
@@ -9715,6 +10507,7 @@ export interface operations {
               mode: "fast" | "deep_research";
               /** @enum {string} */
               tool_permission_mode: "auto_require_permission" | "always_accept";
+              environment_names: string[];
               created_by: string | null;
               created_at: string;
               updated_at: string;
@@ -10084,6 +10877,20 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TestConfigResponse"];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
         };
       };
       /** @description Response for status 409 */
@@ -11447,6 +12254,20 @@ export interface operations {
           };
         };
       };
+      /** @description Response for status 503 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
     };
   };
   "getV1ProjectsByProjectIdTest-suitesRunsByRunId": {
@@ -11474,6 +12295,61 @@ export interface operations {
       };
       /** @description Response for status 404 */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+    };
+  };
+  "getV1ProjectsByProjectIdTest-suitesRunsByRunIdCompare": {
+    parameters: {
+      query?: {
+        baseline_run_id?: string;
+      };
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+        /** @example YOUR_RUN_ID */
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TestRunComparison"];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
         headers: {
           [name: string]: unknown;
         };
@@ -11585,6 +12461,20 @@ export interface operations {
       };
       /** @description Response for status 422 */
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+      /** @description Response for status 503 */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -11852,7 +12742,7 @@ export interface operations {
               skipped: {
                 judge: string;
                 /**
-                 * @description on_demand_not_requested: on-demand judge, name it in judge_names to run it. sampled_out: excluded by the sampling rate. trigger_not_matched: the trace does not meet the run conditions, or the environment filter when the judge has both. environment_not_matched: the trace environment is not in the environment filter of a judge with no run conditions. no_session: session judge on a trace with no session. session_already_claimed: this session was already evaluated by the judge. usage_limited: the judge type is over the organization usage limit. rate_limited: the evaluation rate limit was reached.
+                 * @description on_demand_not_requested: on-demand judge, name it in judge_names to run it. sampled_out: excluded by the sampling rate. trigger_not_matched: the trace does not meet the run conditions, or the environment filter when the judge has both. environment_not_matched: the trace environment is not in the environment filter of a judge with no run conditions. no_session: session judge on a trace with no session. session_already_claimed: this session was already evaluated by the judge. usage_limited: the judge type is over the organization usage limit. rate_limited: the evaluation rate limit was reached. already_scored: the judge's current version already scored this trace; pass rescore to score it again.
                  * @enum {string}
                  */
                 reason:
@@ -11863,7 +12753,8 @@ export interface operations {
                   | "no_session"
                   | "session_already_claimed"
                   | "usage_limited"
-                  | "rate_limited";
+                  | "rate_limited"
+                  | "already_scored";
               }[];
             }[];
             /** @description Requested trace IDs with no stored root span in this project; they were not evaluated */
@@ -11895,6 +12786,11 @@ export interface operations {
            * @default 100
            */
           limit?: number;
+          /**
+           * @description Score traces again even when the judge already scored them
+           * @default false
+           */
+          rescore?: boolean;
         };
       };
     };
@@ -11917,7 +12813,7 @@ export interface operations {
               skipped: {
                 judge: string;
                 /**
-                 * @description on_demand_not_requested: on-demand judge, name it in judge_names to run it. sampled_out: excluded by the sampling rate. trigger_not_matched: the trace does not meet the run conditions, or the environment filter when the judge has both. environment_not_matched: the trace environment is not in the environment filter of a judge with no run conditions. no_session: session judge on a trace with no session. session_already_claimed: this session was already evaluated by the judge. usage_limited: the judge type is over the organization usage limit. rate_limited: the evaluation rate limit was reached.
+                 * @description on_demand_not_requested: on-demand judge, name it in judge_names to run it. sampled_out: excluded by the sampling rate. trigger_not_matched: the trace does not meet the run conditions, or the environment filter when the judge has both. environment_not_matched: the trace environment is not in the environment filter of a judge with no run conditions. no_session: session judge on a trace with no session. session_already_claimed: this session was already evaluated by the judge. usage_limited: the judge type is over the organization usage limit. rate_limited: the evaluation rate limit was reached. already_scored: the judge's current version already scored this trace; pass rescore to score it again.
                  * @enum {string}
                  */
                 reason:
@@ -11928,7 +12824,8 @@ export interface operations {
                   | "no_session"
                   | "session_already_claimed"
                   | "usage_limited"
-                  | "rate_limited";
+                  | "rate_limited"
+                  | "already_scored";
               }[];
             }[];
             /** @description Requested judge names that match no production judge in this project */

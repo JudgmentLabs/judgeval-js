@@ -81,6 +81,34 @@ describe("TestRunsFactory", () => {
       },
     ]);
   });
+
+  test("start sends the baseline the run is compared against", async () => {
+    const calls = stubFetch({ run_id: "r1", test_suite_version: 2, cases: [] });
+    await new TestRunsFactory(client, "p1", "proj").start("t1", {
+      candidate: "abc123",
+      baseline: { candidate_prefix: "main-" },
+    });
+    expect(calls.map((call) => call.body)).toEqual([
+      JSON.stringify({
+        candidate: "abc123",
+        baseline: { candidate_prefix: "main-" },
+      }),
+    ]);
+  });
+
+  test("compare reads the run's comparison, against another run when named", async () => {
+    const calls = stubFetch({ run_id: "r2", baseline_run_id: "r1" });
+    const runs = new TestRunsFactory(client, "p1", "proj");
+    expect(await runs.compare("r2")).toEqual({
+      run_id: "r2",
+      baseline_run_id: "r1",
+    } as never);
+    await runs.compare("r2", "r0");
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://api.example.com/v1/projects/p1/test-suites/runs/r2/compare",
+      "https://api.example.com/v1/projects/p1/test-suites/runs/r2/compare?baseline_run_id=r0",
+    ]);
+  });
 });
 
 test("cannedToolResult returns the first matching rule", () => {

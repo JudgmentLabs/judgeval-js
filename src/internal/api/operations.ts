@@ -54,6 +54,21 @@ export class JudgmentApi {
     );
   }
 
+  /** Apply System One Judge opportunity (`POST /v1/projects/{projectId}/judges/system-one-judge-opportunities/apply`). */
+  applySystemOneJudgeOpportunity(
+    ...init: Init<
+      "/v1/projects/{projectId}/judges/system-one-judge-opportunities/apply",
+      "post"
+    >
+  ) {
+    return ok(
+      this.client.POST(
+        "/v1/projects/{projectId}/judges/system-one-judge-opportunities/apply",
+        ...init,
+      ),
+    );
+  }
+
   /** Cancel an eval backfill (`POST /v1/projects/{projectId}/eval-backfills/{runId}/cancel`). */
   cancelEvalBackfill(
     ...init: Init<
@@ -79,6 +94,21 @@ export class JudgmentApi {
     return ok(
       this.client.POST(
         "/v1/projects/{projectId}/test-runs/{testRunId}/cancel",
+        ...init,
+      ),
+    );
+  }
+
+  /** Compare a test run with a baseline (`GET /v1/projects/{projectId}/test-suites/runs/{runId}/compare`). */
+  compareTestSuiteRunToBaseline(
+    ...init: Init<
+      "/v1/projects/{projectId}/test-suites/runs/{runId}/compare",
+      "get"
+    >
+  ) {
+    return ok(
+      this.client.GET(
+        "/v1/projects/{projectId}/test-suites/runs/{runId}/compare",
         ...init,
       ),
     );
@@ -491,6 +521,18 @@ export class JudgmentApi {
     );
   }
 
+  /** List judge runtime profiles (`GET /v1/projects/{projectId}/judges/runtime-profiles`). */
+  listJudgeRuntimeProfiles(
+    ...init: Init<"/v1/projects/{projectId}/judges/runtime-profiles", "get">
+  ) {
+    return ok(
+      this.client.GET(
+        "/v1/projects/{projectId}/judges/runtime-profiles",
+        ...init,
+      ),
+    );
+  }
+
   /** List judges (`GET /v1/projects/{projectId}/judges`). */
   listJudges(...init: Init<"/v1/projects/{projectId}/judges", "get">) {
     return ok(this.client.GET("/v1/projects/{projectId}/judges", ...init));
@@ -525,6 +567,21 @@ export class JudgmentApi {
   ) {
     return ok(
       this.client.GET("/v1/projects/{projectId}/scheduled-tasks", ...init),
+    );
+  }
+
+  /** List System One Judge opportunities (`GET /v1/projects/{projectId}/judges/system-one-judge-opportunities`). */
+  listSystemOneJudgeOpportunities(
+    ...init: Init<
+      "/v1/projects/{projectId}/judges/system-one-judge-opportunities",
+      "get"
+    >
+  ) {
+    return ok(
+      this.client.GET(
+        "/v1/projects/{projectId}/judges/system-one-judge-opportunities",
+        ...init,
+      ),
     );
   }
 
