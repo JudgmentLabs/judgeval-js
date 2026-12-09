@@ -3,7 +3,61 @@
 # bun ./bun.lockb --hash: 0000000000000000-0000000000000000-0000000000000000-0000000000000000
 
 
-"@anthropic-ai/sdk@>=0.129.0", "@anthropic-ai/sdk@^0.129.0":
+"@anthropic-ai/claude-agent-sdk@^0.3.295":
+  version "0.3.337"
+  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.337.tgz"
+  integrity sha512-hYyN5haRBmiYwIoGeOfpZ7NiboSXBk7rK1rUwzIMagiLXqJEiCjIw5ifZzg1OwhFwdSEcPnDJbX5vTuUq7QIyQ==
+  optionalDependencies:
+    "@anthropic-ai/claude-agent-sdk-darwin-arm64" "0.3.337"
+    "@anthropic-ai/claude-agent-sdk-darwin-x64" "0.3.337"
+    "@anthropic-ai/claude-agent-sdk-linux-arm64" "0.3.337"
+    "@anthropic-ai/claude-agent-sdk-linux-arm64-musl" "0.3.337"
+    "@anthropic-ai/claude-agent-sdk-linux-x64" "0.3.337"
+    "@anthropic-ai/claude-agent-sdk-linux-x64-musl" "0.3.337"
+    "@anthropic-ai/claude-agent-sdk-win32-arm64" "0.3.337"
+    "@anthropic-ai/claude-agent-sdk-win32-x64" "0.3.337"
+
+"@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.337":
+  version "0.3.337"
+  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.337.tgz"
+  integrity sha512-elshmmBZ3tSdCzxf44MX9erd3Xb52+ciPdv0YaxHXzOZjKocsvJNOoVn40DVqpI5D2HYmkqtEGmiYiBUg1EBdg==
+
+"@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.337":
+  version "0.3.337"
+  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.337.tgz"
+  integrity sha512-/7G3trnNXxtNzo32FF4XwYPhonvjf2OZmXj6eCoxT72frsOEYXgYBK6dimH3xVfv4gc2ud+ai/SIqYRmiFJzbg==
+
+"@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.337":
+  version "0.3.337"
+  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.337.tgz"
+  integrity sha512-BV8IEFrtRf4IfE3iTonXOcSGGb7ofZqDKzXIMFBU+gzfygTTk5lk8nGG00/o2iPoTp/fvjdapfEv9/cF+/ickQ==
+
+"@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.337":
+  version "0.3.337"
+  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64-musl/-/claude-agent-sdk-linux-arm64-musl-0.3.337.tgz"
+  integrity sha512-vSseFHOCbto6sk7cnnwMMcfo6ksrVmcdxXbZ+busqNBPSIC3eSdN674jpyoDjXhxBJIE0iyN3JMvoNyBhD8TCQ==
+
+"@anthropic-ai/claude-agent-sdk-linux-x64@0.3.337":
+  version "0.3.337"
+  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.337.tgz"
+  integrity sha512-4O0BKnqie2cr4Ey2KT3s5jwt7xHVz+qTWcqSJ8tNyiSr2p0DJbxcoHwT8neP+5+KV75kjN+UixBCpXPdcWe/4w==
+
+"@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.337":
+  version "0.3.337"
+  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64-musl/-/claude-agent-sdk-linux-x64-musl-0.3.337.tgz"
+  integrity sha512-m2VolTUf6/jwGMwHqzmcaiorfnaNh4c9ju+rLMp5x5BtOL/hjznRSFuI030XBh1/MFCXIwR3vDOq5d0iK00N2g==
+
+"@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.337":
+  version "0.3.337"
+  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.337.tgz"
+  integrity sha512-HXPfXw7SbkkXIKk7DwCKkay5CWAr0Nv+MAgylfFnti86plsWMl6wn4NLw/k2fcnRO7kp4XjLXBF3I8vT8R372Q==
+
+"@anthropic-ai/claude-agent-sdk-win32-x64@0.3.337":
+  version "0.3.337"
+  resolved "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.337.tgz"
+  integrity sha512-QLeMa2J8jke/8XHxwlmW1GSu9c2IAIqb3ToWhKeV809AyFLhyr2ilFrO6uwbj8E5N1PX9VhFHJYnLAixC9Xnwg==
+
+"@anthropic-ai/sdk@>=0.129.0", "@anthropic-ai/sdk@>=0.93.0", "@anthropic-ai/sdk@^0.129.0":
   version "0.129.0"
   resolved "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-0.129.0.tgz"
   integrity sha512-MH7LB20kNpGLUpPTe2OG5XvL/KhX8HUO9XyBaFjgFk6TLS4Xjt0VPIuMKywe7POKKPslX+QxSlVok9e+8kG5Nw==
@@ -35,18 +89,25 @@
   resolved "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.6.tgz"
   integrity sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==
 
-"@modelcontextprotocol/client@2.4.0":
+"@isaacs/fs-minipass@^4.0.0":
+  version "4.0.1"
+  resolved "https://registry.npmjs.org/@isaacs/fs-minipass/-/fs-minipass-4.0.1.tgz"
+  integrity sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==
+  dependencies:
+    minipass "^7.0.4"
+
+"@modelcontextprotocol/client@2.4.0", "@modelcontextprotocol/client@^2.3.0":
   version "2.4.0"
   resolved "https://registry.npmjs.org/@modelcontextprotocol/client/-/client-2.4.0.tgz"
   integrity sha512-LgrD2OphHuG12vfKFKz6SOnq7bKHQmhGJIAYdD+MZBn2npHEyry6uD8zvktodtl5CQM85MO0anUyD9JwmUmxww==
   dependencies:
-    zod "^4.2.0"
-    jose "^6.1.3"
+    "@modelcontextprotocol/core" "2.4.0"
     cross-spawn "^7.0.5"
     eventsource "^3.0.2"
-    pkce-challenge "^5.0.0"
     eventsource-parser "^3.0.8"
-    "@modelcontextprotocol/core" "2.4.0"
+    jose "^6.1.3"
+    pkce-challenge "^5.0.0"
+    zod "^4.2.0"
 
 "@modelcontextprotocol/core@2.4.0":
   version "2.4.0"
@@ -55,27 +116,27 @@
   dependencies:
     zod "^4.2.0"
 
-"@modelcontextprotocol/sdk@1.32.2":
+"@modelcontextprotocol/sdk@1.32.2", "@modelcontextprotocol/sdk@^1.29.0":
   version "1.32.2"
   resolved "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.2.tgz"
   integrity sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==
   dependencies:
+    "@hono/node-server" "^1.19.9 || ^2.0.5"
     ajv "^8.17.1"
-    zod "^3.25 || ^4.0"
-    cors "^2.8.5"
-    hono "^4.11.4"
-    jose "^6.1.3"
-    express "^5.2.1"
-    raw-body "^3.0.0"
     ajv-formats "^3.0.1"
+    content-type "^1.0.5"
+    cors "^2.8.5"
     cross-spawn "^7.0.5"
     eventsource "^3.0.2"
-    content-type "^1.0.5"
-    pkce-challenge "^5.0.0"
-    "@hono/node-server" "^1.19.9 || ^2.0.5"
-    json-schema-typed "^8.0.2"
     eventsource-parser "^3.0.0"
+    express "^5.2.1"
     express-rate-limit "^8.2.1"
+    hono "^4.11.4"
+    jose "^6.1.3"
+    json-schema-typed "^8.0.2"
+    pkce-challenge "^5.0.0"
+    raw-body "^3.0.0"
+    zod "^3.25 || ^4.0"
     zod-to-json-schema "^3.25.1"
 
 "@modelcontextprotocol/server@2.4.0":
@@ -83,8 +144,48 @@
   resolved "https://registry.npmjs.org/@modelcontextprotocol/server/-/server-2.4.0.tgz"
   integrity sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==
   dependencies:
-    zod "^4.2.0"
     "@modelcontextprotocol/core" "2.4.0"
+    zod "^4.2.0"
+
+"@openai/agents@^0.23.1":
+  version "0.23.1"
+  resolved "https://registry.npmjs.org/@openai/agents/-/agents-0.23.1.tgz"
+  integrity sha512-Slxp9z3OOo70Q60hX1UtTSaCABDGfq5RjTwb0CyI/PgeJSLl3Z1iaFp8cinAIC4++S8cgr2AnSI8fQprgmiNyw==
+  dependencies:
+    "@openai/agents-core" "0.23.1"
+    "@openai/agents-openai" "0.23.1"
+    "@openai/agents-realtime" "0.23.1"
+    openai "^7.56.0"
+
+"@openai/agents-core@0.23.1":
+  version "0.23.1"
+  resolved "https://registry.npmjs.org/@openai/agents-core/-/agents-core-0.23.1.tgz"
+  integrity sha512-6+vknPBGwIJ667IvQiArCMEXVvt7dMnOgeXt6uTfpHEhIQC2lWnZD04v6ucDopbiKRVDsa2L2N5Qf6y93DMXLQ==
+  optionalDependencies:
+    "@modelcontextprotocol/client" "^2.3.0"
+  dependencies:
+    "@standard-schema/spec" "^1.1.0"
+    debug "^4.4.3"
+    openai "^7.56.0"
+    tar "7.5.22"
+
+"@openai/agents-openai@0.23.1":
+  version "0.23.1"
+  resolved "https://registry.npmjs.org/@openai/agents-openai/-/agents-openai-0.23.1.tgz"
+  integrity sha512-tmcsKxDjqC19WhlY1fpRwz63HHmoZwnOnZYHpK8h44uHpBrg7z9pggIIia0e+xkziY3adYNJAOMmQqK9+3WV2A==
+  dependencies:
+    "@openai/agents-core" "0.23.1"
+    openai "^7.56.0"
+
+"@openai/agents-realtime@0.23.1":
+  version "0.23.1"
+  resolved "https://registry.npmjs.org/@openai/agents-realtime/-/agents-realtime-0.23.1.tgz"
+  integrity sha512-eGTLbWTjfDM2hPHNNkmRBNxSzdWipibsthEXYyMN2+Ytd+OD28SrZApOpNFyZ9RycH54uSB5mJaUAJ72Um0uDA==
+  dependencies:
+    "@openai/agents-core" "0.23.1"
+    "@types/ws" "^8.18.2"
+    openai "^7.56.0"
+    ws "^8.22.1"
 
 "@opentelemetry/api@>=1.0.0 <1.10.0", "@opentelemetry/api@>=1.3.0 <1.10.0", "@opentelemetry/api@>=1.4.0 <1.10.0", "@opentelemetry/api@>=1.9.0 <1.10.0", "@opentelemetry/api@^1.3.0", "@opentelemetry/api@^1.9.0":
   version "1.9.1"
@@ -345,6 +446,11 @@
   resolved "https://registry.npmjs.org/@stablelib/base64/-/base64-1.0.1.tgz"
   integrity sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==
 
+"@standard-schema/spec@^1.1.0":
+  version "1.1.0"
+  resolved "https://registry.npmjs.org/@standard-schema/spec/-/spec-1.1.0.tgz"
+  integrity sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==
+
 "@types/bun@^1.3.12":
   version "1.3.14"
   resolved "https://registry.npmjs.org/@types/bun/-/bun-1.3.14.tgz"
@@ -358,6 +464,13 @@
   integrity sha512-GNWcUTRBgIRJD5zj+Tq0fKOJ5XZajIiBroOF0yvj2bSU1WvNdYS/dn9UxwsujGW4JX06dnHyjV2y9rRaybH0iQ==
   dependencies:
     undici-types "~7.16.0"
+
+"@types/ws@^8.18.2":
+  version "8.18.2"
+  resolved "https://registry.npmjs.org/@types/ws/-/ws-8.18.2.tgz"
+  integrity sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==
+  dependencies:
+    "@types/node" "*"
 
 accepts@^2.0.0:
   version "2.0.0"
@@ -419,15 +532,15 @@ body-parser@^2.3.0:
   resolved "https://registry.npmjs.org/body-parser/-/body-parser-2.4.0.tgz"
   integrity sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==
   dependencies:
-    qs "^6.16.1"
     bytes "^3.1.2"
-    debug "^4.4.3"
-    type-is "^2.1.0"
-    raw-body "^3.0.2"
-    iconv-lite "^0.7.3"
-    http-errors "^2.0.1"
-    on-finished "^2.4.1"
     content-type "^2.1.0"
+    debug "^4.4.3"
+    http-errors "^2.0.1"
+    iconv-lite "^0.7.3"
+    on-finished "^2.4.1"
+    qs "^6.16.1"
+    raw-body "^3.0.2"
+    type-is "^2.1.0"
 
 brace-expansion@^2.0.1:
   version "2.1.7"
@@ -468,6 +581,11 @@ change-case@^5.4.4:
   version "5.4.4"
   resolved "https://registry.npmjs.org/change-case/-/change-case-5.4.4.tgz"
   integrity sha512-HRQyTk2/YPEkt9TnUPbOpr64Uw3KOicFWPVBb+xiHvd6eBx/qPr9xqfBFDT8P2vWsvvz4jbEkfDe71W3VyNu2w==
+
+chownr@^3.0.0:
+  version "3.0.0"
+  resolved "https://registry.npmjs.org/chownr/-/chownr-3.0.0.tgz"
+  integrity sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==
 
 cjs-module-lexer@^2.2.0:
   version "2.2.0"
@@ -517,9 +635,9 @@ cross-spawn@^7.0.5:
   resolved "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz"
   integrity sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==
   dependencies:
-    which "^2.0.1"
     path-key "^3.1.0"
     shebang-command "^2.0.0"
+    which "^2.0.1"
 
 debug@4, debug@^4.3.5, debug@^4.4.0, debug@^4.4.3:
   version "4.4.3"
@@ -596,34 +714,34 @@ eventsource-parser@^3.0.0, eventsource-parser@^3.0.1, eventsource-parser@^3.0.8:
   resolved "https://registry.npmjs.org/express/-/express-5.3.0.tgz"
   integrity sha512-qCqy1xSoaugxOD4IVHb1ZWdkvCF2W3aE2okKouWj8VwJ+ztskSiXoBnCSJqfKT+cVPJhuJqe9YLbY425+Zh00g==
   dependencies:
-    qs "^6.16.0"
-    depd "^2.0.0"
-    etag "^1.8.1"
-    once "^1.4.0"
-    send "^1.1.0"
-    vary "^1.1.2"
-    debug "^4.4.0"
-    fresh "^2.0.0"
-    cookie "^0.7.1"
-    router "^2.2.0"
     accepts "^2.0.0"
-    type-is "^2.1.0"
-    parseurl "^1.3.3"
-    statuses "^2.0.1"
-    encodeurl "^2.0.0"
-    mime-types "^3.0.0"
-    proxy-addr "^2.0.8"
     body-parser "^2.3.0"
-    escape-html "^1.0.3"
-    http-errors "^2.0.0"
-    on-finished "^2.4.1"
-    content-type "^2.0.0"
-    finalhandler "^2.1.0"
-    range-parser "^1.2.1"
-    serve-static "^2.2.0"
-    cookie-signature "^1.2.1"
-    merge-descriptors "^2.0.0"
     content-disposition "^2.0.1"
+    content-type "^2.0.0"
+    cookie "^0.7.1"
+    cookie-signature "^1.2.1"
+    debug "^4.4.0"
+    depd "^2.0.0"
+    encodeurl "^2.0.0"
+    escape-html "^1.0.3"
+    etag "^1.8.1"
+    finalhandler "^2.1.0"
+    fresh "^2.0.0"
+    http-errors "^2.0.0"
+    merge-descriptors "^2.0.0"
+    mime-types "^3.0.0"
+    on-finished "^2.4.1"
+    once "^1.4.0"
+    parseurl "^1.3.3"
+    proxy-addr "^2.0.8"
+    qs "^6.16.0"
+    range-parser "^1.2.1"
+    router "^2.2.0"
+    send "^1.1.0"
+    serve-static "^2.2.0"
+    statuses "^2.0.1"
+    type-is "^2.1.0"
+    vary "^1.1.2"
 
 express-rate-limit@^8.2.1:
   version "8.7.3"
@@ -680,16 +798,16 @@ get-intrinsic@^1.2.5, get-intrinsic@^1.3.0:
   resolved "https://registry.npmjs.org/get-intrinsic/-/get-intrinsic-1.3.0.tgz"
   integrity sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==
   dependencies:
-    gopd "^1.2.0"
-    hasown "^2.0.2"
-    es-errors "^1.3.0"
-    get-proto "^1.0.1"
-    has-symbols "^1.1.0"
-    function-bind "^1.1.2"
-    es-object-atoms "^1.1.1"
-    math-intrinsics "^1.1.0"
-    es-define-property "^1.0.1"
     call-bind-apply-helpers "^1.0.2"
+    es-define-property "^1.0.1"
+    es-errors "^1.3.0"
+    es-object-atoms "^1.1.1"
+    function-bind "^1.1.2"
+    get-proto "^1.0.1"
+    gopd "^1.2.0"
+    has-symbols "^1.1.0"
+    hasown "^2.0.2"
+    math-intrinsics "^1.1.0"
 
 get-proto@^1.0.1:
   version "1.0.1"
@@ -866,6 +984,18 @@ minimatch@5.1.9:
   dependencies:
     brace-expansion "^2.0.1"
 
+minipass@^7.0.4, minipass@^7.1.2:
+  version "7.1.3"
+  resolved "https://registry.npmjs.org/minipass/-/minipass-7.1.3.tgz"
+  integrity sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==
+
+minizlib@^3.1.0:
+  version "3.1.0"
+  resolved "https://registry.npmjs.org/minizlib/-/minizlib-3.1.0.tgz"
+  integrity sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==
+  dependencies:
+    minipass "^7.1.2"
+
 module-details-from-path@^1.0.3, module-details-from-path@^1.0.4:
   version "1.0.4"
   resolved "https://registry.npmjs.org/module-details-from-path/-/module-details-from-path-1.0.4.tgz"
@@ -911,6 +1041,11 @@ openai@^6.38.0:
   version "6.38.0"
   resolved "https://registry.npmjs.org/openai/-/openai-6.38.0.tgz"
   integrity sha512-AoMplt2UalrpgUDMh3L09QWjNRlgJPipclQvA6sYAaeF6nHNBMgmikAZGmcYLn8on4d9sQY9Q8bOLfrBS7Lc8g==
+
+openai@^7.56.0:
+  version "7.71.0"
+  resolved "https://registry.npmjs.org/openai/-/openai-7.71.0.tgz"
+  integrity sha512-kvKhj1q0VhpW+hL4ABELLvOrneaWuBQ16gtj+BvjMwz7vSWneZIwoR1Dhah/eEM7wtt9UuoiD6+BoV3tJbG8CA==
 
 openapi-fetch@^0.17.0:
   version "0.17.0"
@@ -985,6 +1120,11 @@ path-to-regexp@^8.0.0:
   resolved "https://registry.npmjs.org/path-to-regexp/-/path-to-regexp-8.4.2.tgz"
   integrity sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==
 
+picocolors@^1.1.1:
+  version "1.1.1"
+  resolved "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz"
+  integrity sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==
+
 pkce-challenge@^5.0.0:
   version "5.0.1"
   resolved "https://registry.npmjs.org/pkce-challenge/-/pkce-challenge-5.0.1.tgz"
@@ -1013,8 +1153,8 @@ qs@^6.16.0, qs@^6.16.1:
   resolved "https://registry.npmjs.org/qs/-/qs-6.17.1.tgz"
   integrity sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==
   dependencies:
-    side-channel "^1.1.1"
     es-define-property "^1.0.1"
+    side-channel "^1.1.1"
 
 range-parser@^1.2.1:
   version "1.3.0"
@@ -1027,9 +1167,9 @@ raw-body@^3.0.0, raw-body@^3.0.2:
   integrity sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==
   dependencies:
     bytes "~3.1.2"
-    unpipe "~1.0.0"
-    iconv-lite "~0.7.0"
     http-errors "~2.0.1"
+    iconv-lite "~0.7.0"
+    unpipe "~1.0.0"
 
 require-from-string@^2.0.2:
   version "2.0.2"
@@ -1162,6 +1302,17 @@ supports-color@^10.2.2:
   resolved "https://registry.npmjs.org/supports-color/-/supports-color-10.2.2.tgz"
   integrity sha512-SS+jx45GF1QjgEXQx4NJZV9ImqmO2NPz5FNsIHrsDjh2YsHnawpan7SNQ1o8NuhrbHZy9AZhIoCUiCeaW/C80g==
 
+tar@7.5.22:
+  version "7.5.22"
+  resolved "https://registry.npmjs.org/tar/-/tar-7.5.22.tgz"
+  integrity sha512-MFO/QzvtAOmJbkhOaCTvbGcFN9L9b+JunIsDwaKljSOdcLMea3NJ1k9Usz/rjdfSXTq4dfzfeS7W4p4YOAAHeA==
+  dependencies:
+    "@isaacs/fs-minipass" "^4.0.0"
+    chownr "^3.0.0"
+    minipass "^7.1.2"
+    minizlib "^3.1.0"
+    yallist "^5.0.0"
+
 toidentifier@~1.0.1:
   version "1.0.1"
   resolved "https://registry.npmjs.org/toidentifier/-/toidentifier-1.0.1.tgz"
@@ -1182,9 +1333,9 @@ type-is@^2.1.0:
   resolved "https://registry.npmjs.org/type-is/-/type-is-2.1.0.tgz"
   integrity sha512-faYHw0anBbc/kWF3zFTEnxSFOAGUX9GFbOBthvDdLsIlEoWOFOtS0zgCiQYwIskL9iGXZL3kAXD8OoZ4GmMATA==
   dependencies:
-    mime-types "^3.0.0"
-    media-typer "^1.1.0"
     content-type "^2.0.0"
+    media-typer "^1.1.0"
+    mime-types "^3.0.0"
 
 typescript@^5.x, typescript@^6.0.3:
   version "6.0.3"
@@ -1228,6 +1379,16 @@ wrappy@1:
   resolved "https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz"
   integrity sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==
 
+ws@^8.18.0, ws@^8.21.0, ws@^8.22.1:
+  version "8.23.1"
+  resolved "https://registry.npmjs.org/ws/-/ws-8.23.1.tgz"
+  integrity sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==
+
+yallist@^5.0.0:
+  version "5.0.0"
+  resolved "https://registry.npmjs.org/yallist/-/yallist-5.0.0.tgz"
+  integrity sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==
+
 yaml-ast-parser@0.0.43:
   version "0.0.43"
   resolved "https://registry.npmjs.org/yaml-ast-parser/-/yaml-ast-parser-0.0.43.tgz"
@@ -1238,7 +1399,7 @@ yargs-parser@^21.1.1:
   resolved "https://registry.npmjs.org/yargs-parser/-/yargs-parser-21.1.1.tgz"
   integrity sha512-tVpsJW7DdjecAiFpbIB1e3qxIQsE6NoPc5/eTdrbbIC4h0LVsWhnoa3g+m2HclBIujHzsxZ4VJVA+GUuc2/LBw==
 
-"zod@^3.25 || ^4.0", "zod@^3.25.28 || ^4", zod@^4.2.0, zod@^4.6.7:
+"zod@^3.25 || ^4.0", "zod@^3.25.28 || ^4", zod@^4.0.0, zod@^4.2.0, zod@^4.6.7:
   version "4.6.7"
   resolved "https://registry.npmjs.org/zod/-/zod-4.6.7.tgz"
   integrity sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==
