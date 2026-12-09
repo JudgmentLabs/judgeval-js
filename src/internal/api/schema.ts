@@ -506,7 +506,7 @@ export interface paths {
     put?: never;
     /**
      * Start an eval backfill
-     * @description Label a time window of traces, sessions or conversations with judges, then add the targets that meet each rule to its dataset. Without rules the run only scores. Runs asynchronously and spends Judgment Units on targets the judges have not scored; preview the run first.
+     * @description Label a time window of traces, sessions or conversations with judges, then add the targets that meet each rule to its dataset. Without rules the run only scores. By default it skips traces from test-suite runs, as online evaluation does; set include_test_run_traces to also score them, e.g. to backfill a judge onto a test run's traces. Runs asynchronously and spends Judgment Units on targets the judges have not scored; preview the run first.
      */
     post: operations["postV1ProjectsByProjectIdEval-backfills"];
     delete?: never;
@@ -566,7 +566,7 @@ export interface paths {
     put?: never;
     /**
      * Preview an eval backfill
-     * @description Count the targets an eval backfill would label and estimate its Judgment Units, without starting it. Pass the same environments and apply_judge_scope as the run. With apply_judge_scope, the count includes the judges' environment filters but not their run conditions, so it is an upper bound. Show this to the user before start_eval_backfill.
+     * @description Count the targets an eval backfill would label and estimate its Judgment Units, without starting it. Pass the same environments, apply_judge_scope and include_test_run_traces as the run; test-suite run traces are skipped unless include_test_run_traces is set. With apply_judge_scope, the count includes the judges' environment filters but not their run conditions, so it is an upper bound. Show this to the user before start_eval_backfill.
      */
     post: operations["postV1ProjectsByProjectIdEval-backfillsPreview"];
     delete?: never;
@@ -4744,6 +4744,8 @@ export interface operations {
            * @default false
            */
           apply_judge_scope?: boolean;
+          /** @description Also score traces, sessions and conversations from test-suite runs, which are skipped by default as online evaluation skips them; set it to backfill a judge onto a test run's traces */
+          include_test_run_traces?: boolean;
           /** @description The most targets to label, newest first */
           max_targets: number;
           /** @description Score every target again, including ones the judges already scored; spends Judgment Units on all of them */
@@ -5197,6 +5199,8 @@ export interface operations {
            * @default false
            */
           apply_judge_scope?: boolean;
+          /** @description Also score traces, sessions and conversations from test-suite runs, which are skipped by default as online evaluation skips them; set it to backfill a judge onto a test run's traces */
+          include_test_run_traces?: boolean;
           /** @description The most targets to label, newest first */
           max_targets: number;
         };
