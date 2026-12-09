@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import type { JudgmentApiClient } from "../internal/api/client";
+import type { components } from "../internal/api/schema";
 import { JudgevalAPIError } from "../sql/client";
 import { getTraceRuntime } from "../trace/runtime";
 import { Tracer } from "../trace/Tracer";
@@ -328,6 +329,8 @@ export interface TestRun {
   test_suite_id: string;
   test_suite_version: number;
   scored_from_run_id: string | null;
+  /** The run `compare` compares this run against unless told otherwise. */
+  baseline_run_id: string | null;
   candidate: string | null;
   candidate_meta: Record<string, unknown>;
   trigger: string;
@@ -355,9 +358,30 @@ export interface TestResults {
       error_message: string | null;
       /** The judge's name, or `null` if the judge was deleted. */
       judge_name?: string | null;
+      /** Numbers a Code judge recorded with `Judge.metric()`, by metric name. */
+      metrics: Record<string, number>;
+      /** How long the judge ran on the case, in milliseconds; `null` for judges that do not report it. */
+      duration_ms: number | null;
     })[];
+    /**
+     * Numbers measured for the case, by name: `duration_ms`, `cost_usd`,
+     * `total_tokens`, `llm_calls` and `tool_calls` where the platform could
+     * measure them, and what its Code judges recorded.
+     */
+    metrics: Record<string, number>;
   }[];
+  /** Milliseconds from the first check being queued to the last check finishing; `null` until a check finishes. */
+  run_duration_ms: number | null;
+  /** Each metric across every case of the run that has it, by name. */
+  metrics: Record<string, MetricSummary>;
 }
+
+/** A metric across a run's cases: count, mean, sum, min, p50, p95 and max. */
+export type MetricSummary =
+  components["schemas"]["TestResultsResponse"]["metrics"][string];
+
+/** A run compared with its baseline; see `TestRunsFactory.compare`. */
+export type TestRunComparison = components["schemas"]["TestRunComparison"];
 
 export type CaseResult = TestResults["results"][number];
 
@@ -373,6 +397,13 @@ export interface StartRunOptions {
   candidate?: string;
   candidate_meta?: Record<string, unknown>;
   trigger?: "manual" | "ci" | "schedule" | "api";
+  /**
+   * The run `compare` compares this run against: `{ run_id }` names a run of
+   * the suite, and `{ candidate_prefix: "main-" }` picks the newest fully
+   * scored run of every case whose candidate starts with the prefix. A prefix
+   * no run matches leaves the run without a baseline.
+   */
+  baseline?: { run_id: string } | { candidate_prefix: string };
 }
 
 export interface RunOptions extends StartRunOptions {
@@ -781,6 +812,28 @@ export class TestRunsFactory extends ProjectTestSuitesClient {
 
   results(runId: string): Promise<TestResults> {
     return this.call("GET", `/runs/${runId}/results`);
+  }
+
+  /**
+   * Compare a run with its baseline, over the cases scored in both: the pass
+   * rate in each run, each metric's value in each run with its `delta` and
+   * `delta_pct`, and the `newly_failing` and `newly_passing` cases. The
+   * baseline is the one the run started with unless `baselineRunId` names
+   * another run of the suite.
+   *
+   * @example
+   * ```typescript
+   * const finished = await judgeval.testRuns.run(testSuiteId, runCase, {
+   *   candidate: sha,
+   *   baseline: { candidate_prefix: "main-" },
+   * });
+   * const comparison = await judgeval.testRuns.compare(finished.run_id);
+   * ```
+   */
+  compare(runId: string, baselineRunId?: string): Promise<TestRunComparison> {
+    return this.call("GET", `/runs/${runId}/compare`, {
+      query: baselineRunId ? { baseline_run_id: baselineRunId } : {},
+    });
   }
 
   /**

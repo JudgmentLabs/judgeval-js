@@ -320,12 +320,22 @@ function buildPromptVersion(
     : { ...version, scoreType };
 }
 
+// The new version runs the requested preset, or else the source version's own
+// runtime: its model profile, or its preset when it has none.
+function sourceRuntime(source: PromptJudgeDetail, options: UpdateOptions) {
+  const { reasoning_level, runtime_profile_id } = source.definition;
+  if (options.reasoningLevel) return { reasoningLevel: options.reasoningLevel };
+  return runtime_profile_id
+    ? { runtimeProfileId: runtime_profile_id }
+    : { reasoningLevel: reasoning_level };
+}
+
 function buildVersionConfig(source: PromptJudgeDetail, options: UpdateOptions) {
   const { definition } = source;
   return {
     prompt: options.prompt ?? definition.prompt,
     description: options.description ?? definition.description,
-    reasoningLevel: options.reasoningLevel ?? definition.reasoning_level,
+    ...sourceRuntime(source, options),
     minScore: options.minScore ?? definition.min_score,
     maxScore: options.maxScore ?? definition.max_score,
   };

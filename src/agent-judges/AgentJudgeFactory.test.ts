@@ -230,6 +230,41 @@ describe("AgentJudgeFactory.update", () => {
     });
   });
 
+  test("keeps the source version's model profile instead of a preset", async () => {
+    const onProfile = judgeDetail({
+      definition: { ...DEFINITION, runtime_profile_id: "gpt-5.2-high" },
+    });
+    const { factory, client } = makeFactory("proj-1", [onProfile, onProfile]);
+
+    await factory.update({ judgeId: "judge-1", prompt: "Updated." });
+
+    expect(patchBody(client).update.newVersion.config).toEqual({
+      prompt: "Updated.",
+      description: null,
+      runtimeProfileId: "gpt-5.2-high",
+      minScore: 0,
+      maxScore: 1,
+    });
+  });
+
+  test("sends a reasoning level only when one is asked for", async () => {
+    const { factory, client } = makeFactory();
+
+    await factory.update({
+      judgeId: "judge-1",
+      prompt: "Updated.",
+      reasoningLevel: "high",
+    });
+
+    expect(patchBody(client).update.newVersion.config).toEqual({
+      prompt: "Updated.",
+      description: null,
+      reasoningLevel: "high",
+      minScore: 0,
+      maxScore: 1,
+    });
+  });
+
   test("updates only the description without writing a version", async () => {
     const { factory, client } = makeFactory();
 
