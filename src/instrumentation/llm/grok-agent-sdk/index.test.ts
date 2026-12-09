@@ -11,7 +11,11 @@ import { JudgmentTracerProvider } from "../../../trace/JudgmentTracerProvider";
 import { NoOpSpanExporter } from "../../../trace/exporters/NoOpSpanExporter";
 import type { JudgmentSpanExporter } from "../../../trace/exporters/JudgmentSpanExporter";
 import { JudgmentSpanProcessor } from "../../../trace/processors/JudgmentSpanProcessor";
-import { traceGrokAgent, type GrokSessionEvent } from "./index";
+import {
+  traceGrokAgent,
+  type GrokSessionEvent,
+  type TraceGrokAgentOptions,
+} from "./index";
 
 class FakeTracer extends BaseTracer {
   constructor(
@@ -129,7 +133,10 @@ async function finished(): Promise<ReadableSpan[]> {
   return exporter.getFinishedSpans();
 }
 
-function run(events: GrokSessionEvent[], model?: string) {
+function run(
+  events: GrokSessionEvent[],
+  model?: TraceGrokAgentOptions["model"],
+) {
   const handle = traceGrokAgent({ model });
   for (const e of events) handle(e, { agent: { name: "trip-planner" } });
   return finished();
@@ -192,6 +199,19 @@ test("traces a turn as agent, model and tool spans", async () => {
   expect(flights.status.code).not.toBe(SpanStatusCode.ERROR);
   expect(weather.status.code).toBe(SpanStatusCode.ERROR);
   expect(weather.status.message).toContain("Weather service down");
+});
+
+test("records the id of the SDK's model setting", async () => {
+  const spans = await run(plannerTurn(), {
+    id: "grok-4.7",
+    params: [{ id: "reasoning", value: "high" }],
+  });
+  const [step] = spans.filter((s) => s.name === "generate_content");
+  const observation = JSON.parse(
+    attr(step, AttributeKeys.JUDGMENT_CONVERSATION_OBSERVATION) as string,
+  );
+  expect(attr(step, AttributeKeys.JUDGMENT_LLM_MODEL_NAME)).toBe("grok-4.7");
+  expect(observation.model).toBe("grok-4.7");
 });
 
 test("records each model call's conversation for Conversation View", async () => {
