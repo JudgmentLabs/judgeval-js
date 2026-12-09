@@ -69,9 +69,10 @@ export interface GrokHookContext {
 export interface TraceGrokAgentOptions {
   /**
    * The model the agent runs on, recorded on each model call. The session
-   * events don't name it.
+   * events don't name it. Takes a model name or the SDK's model setting,
+   * such as `DEFAULT_MODEL`.
    */
-  model?: string;
+  model?: string | { id: string; params?: unknown };
 }
 
 interface Step {
@@ -152,6 +153,8 @@ const after = (start: Date, end: Date): TimeInput =>
 export function traceGrokAgent(
   options: TraceGrokAgentOptions = {},
 ): (event: GrokSessionEvent, ctx?: GrokHookContext) => Promise<void> | void {
+  const model =
+    typeof options.model === "object" ? options.model.id : options.model;
   const turns = new Map<string, Turn>();
   /** Prompts received for turns that haven't started yet. */
   const prompts = new Map<string, string[]>();
@@ -183,7 +186,7 @@ export function traceGrokAgent(
     BaseTracer.setInput(step.input, step.span);
     BaseTracer.setOutput(step.text, step.span);
     BaseTracer.setConversationObservation(
-      { model: options.model, input: step.input, output: step.output },
+      { model, input: step.input, output: step.output },
       step.span,
     );
     step.span.end(step.end ?? at);
@@ -302,7 +305,7 @@ export function traceGrokAgent(
         if (!step || !usage) break;
         BaseTracer.recordLLMMetadata(
           {
-            model: options.model,
+            model,
             provider: "cursor",
             non_cached_input_tokens:
               usage.inputTokens === undefined
