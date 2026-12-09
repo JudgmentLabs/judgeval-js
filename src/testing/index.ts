@@ -330,7 +330,7 @@ export interface TestRun {
   test_suite_version: number;
   scored_from_run_id: string | null;
   /** The run `compare` compares this run against unless told otherwise. */
-  baseline_run_id?: string | null;
+  baseline_run_id: string | null;
   candidate: string | null;
   candidate_meta: Record<string, unknown>;
   trigger: string;
@@ -359,32 +359,26 @@ export interface TestResults {
       /** The judge's name, or `null` if the judge was deleted. */
       judge_name?: string | null;
       /** Numbers a Code judge recorded with `Judge.metric()`, by metric name. */
-      metrics?: Record<string, number>;
+      metrics: Record<string, number>;
       /** How long the judge ran on the case, in milliseconds; `null` for judges that do not report it. */
-      duration_ms?: number | null;
+      duration_ms: number | null;
     })[];
     /**
      * Numbers measured for the case, by name: `duration_ms`, `cost_usd`,
      * `total_tokens`, `llm_calls` and `tool_calls` where the platform could
      * measure them, and what its Code judges recorded.
      */
-    metrics?: Record<string, number>;
+    metrics: Record<string, number>;
   }[];
   /** Milliseconds from the first check being queued to the last check finishing; `null` until a check finishes. */
-  run_duration_ms?: number | null;
+  run_duration_ms: number | null;
   /** Each metric across every case of the run that has it, by name. */
-  metrics?: Record<string, MetricSummary>;
+  metrics: Record<string, MetricSummary>;
 }
 
-export interface MetricSummary {
-  count: number;
-  mean: number;
-  sum: number;
-  min: number;
-  p50: number;
-  p95: number;
-  max: number;
-}
+/** A metric across a run's cases: count, mean, sum, min, p50, p95 and max. */
+export type MetricSummary =
+  components["schemas"]["TestResultsResponse"]["metrics"][string];
 
 /** A run compared with its baseline; see `TestRunsFactory.compare`. */
 export type TestRunComparison = components["schemas"]["TestRunComparison"];
