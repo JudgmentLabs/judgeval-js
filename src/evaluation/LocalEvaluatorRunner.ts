@@ -1,4 +1,3 @@
-import pc from "picocolors";
 import type {
   ExampleEvaluationRun,
   LocalScorerResult,
@@ -77,9 +76,7 @@ export class LocalEvaluatorRunner extends EvaluatorRunner<Judge> {
 
     const jobResults = await Promise.all(jobs);
     const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-    console.log(
-      `${pc.green("\u2713")} Scoring completed in ${pc.bold(`${elapsed}s`)}`,
-    );
+    console.log(`\u2713 Scoring completed in ${elapsed}s`);
 
     // Group by example index
     const byExample = new Map<number, ScorerJobResult[]>();

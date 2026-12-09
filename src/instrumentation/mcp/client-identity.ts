@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { Base64 } from "js-base64";
 
 const PREFIX = "mcp-session-v1.";
 const LEGACY_PREFIX = "judgment-mcp-v1.";
 const MAX_TOKEN_LENGTH = 4096;
 const MAX_INITIALIZE_BYTES = 8192;
+const encoder = new TextEncoder();
 
 export interface ClientIdentity {
   readonly name?: string;
@@ -28,7 +29,7 @@ export function readClientIdentity(token: string | undefined): ClientIdentity {
     return {};
   try {
     const value: unknown = JSON.parse(
-      Buffer.from(token.slice(prefix.length), "base64url").toString("utf8"),
+      Base64.decode(token.slice(prefix.length)),
     );
     if (typeof value !== "object" || value === null) return {};
     return {
@@ -96,7 +97,7 @@ async function initializeToken(
     parsedBody === undefined ? await readInitializeBody(request) : parsedBody;
   if (
     parsedBody !== undefined &&
-    Buffer.byteLength(JSON.stringify(parsedBody), "utf8") > MAX_INITIALIZE_BYTES
+    encoder.encode(JSON.stringify(parsedBody)).byteLength > MAX_INITIALIZE_BYTES
   )
     return undefined;
   return identityToken(message);
@@ -106,7 +107,8 @@ async function readInitializeBody(request: Request): Promise<unknown> {
   // Bound our copy without changing the body the MCP transport reads.
   const reader = request.clone().body?.getReader();
   if (reader === undefined) return undefined;
-  const chunks: Uint8Array[] = [];
+  const decoder = new TextDecoder();
+  let body = "";
   let length = 0;
   try {
     for (;;) {
@@ -114,12 +116,12 @@ async function readInitializeBody(request: Request): Promise<unknown> {
       if (done) break;
       length += value.byteLength;
       if (length > MAX_INITIALIZE_BYTES) return undefined;
-      chunks.push(value);
+      body += decoder.decode(value, { stream: true });
     }
   } finally {
     void reader.cancel().catch(() => {});
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  return JSON.parse(body + decoder.decode());
 }
 
 function identityToken(message: unknown): string | undefined {
@@ -144,14 +146,14 @@ function identityToken(message: unknown): string | undefined {
   if (name === undefined) return undefined;
   const token =
     PREFIX +
-    Buffer.from(
+    Base64.encodeURI(
       JSON.stringify({
         name,
         version: text(Reflect.get(info, "version")),
         protocolVersion,
-        nonce: randomUUID(),
+        nonce: crypto.randomUUID(),
       }),
-    ).toString("base64url");
+    );
   return token.length <= MAX_TOKEN_LENGTH ? token : undefined;
 }
 

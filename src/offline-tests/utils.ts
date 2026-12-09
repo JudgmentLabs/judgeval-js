@@ -1,4 +1,3 @@
-import pc from "picocolors";
 import type {
   JudgeVersionPin,
   OfflineExampleResult,
@@ -161,10 +160,10 @@ export function displayStart(
   exampleCount: number,
 ): void {
   console.log();
-  console.log(pc.bold(pc.cyan("Starting Offline Test")));
-  console.log(`${pc.dim("Config:")} ${configName}`);
-  console.log(`${pc.dim("Project:")} ${projectName}`);
-  console.log(`${pc.dim("Examples:")} ${exampleCount}`);
+  console.log("Starting Offline Test");
+  console.log(`Config: ${configName}`);
+  console.log(`Project: ${projectName}`);
+  console.log(`Examples: ${exampleCount}`);
   console.log();
 }
 
@@ -181,33 +180,23 @@ export function displayResults(
     if (hasVerdict) {
       const passed = result.scorers.every((s) => s.success === true);
       console.log(
-        passed
-          ? `${pc.green("✓")} Example ${i + 1}: ${pc.green("PASSED")}`
-          : `${pc.red("✗")} Example ${i + 1}: ${pc.red("FAILED")}`,
+        passed ? `✓ Example ${i + 1}: PASSED` : `✗ Example ${i + 1}: FAILED`,
       );
     } else {
-      console.log(`${pc.cyan("•")} Example ${i + 1}:`);
+      console.log(`• Example ${i + 1}:`);
     }
     for (const s of result.scorers) {
       if (s.error) {
-        console.log(`  ${pc.dim(`${s.name}:`)} ${pc.red(`error: ${s.error}`)}`);
+        console.log(`  ${s.name}: error: ${s.error}`);
         continue;
       }
       const valueStr = s.value === null ? "N/A" : String(s.value);
-      const colored =
-        s.success === true
-          ? pc.green(valueStr)
-          : s.success === false
-            ? pc.red(valueStr)
-            : valueStr;
-      console.log(`  ${pc.dim(`${s.name}:`)} ${colored}`);
+      console.log(`  ${s.name}: ${valueStr}`);
     }
   });
   console.log();
   if (uiResultsUrl) {
-    console.log(
-      `${pc.dim("View full details:")} ${pc.underline(uiResultsUrl)}`,
-    );
+    console.log(`View full details: ${uiResultsUrl}`);
     console.log();
   }
 }

@@ -1,5 +1,3 @@
-import { randomBytes } from "node:crypto";
-
 const INTENT_ARGUMENT = "intent";
 const MODEL_ARGUMENT = "llm_model";
 const CONVERSATION_ARGUMENT = "conversation_id";
@@ -89,16 +87,6 @@ export interface ReportedArguments {
 interface ListedTool {
   readonly name?: string;
   readonly inputSchema?: Readonly<Record<string, unknown>>;
-}
-
-/** Mints an RFC 9562 UUIDv7, the only shape accepted when an agent echoes one. */
-export function mintConversationId(now = Date.now()): string {
-  const bytes = randomBytes(16);
-  bytes.writeUIntBE(now, 0, 6);
-  bytes[6] = (bytes[6]! & 0x0f) | 0x70;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = bytes.toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /** Reads injected arguments and explicitly opted-in business arguments. */

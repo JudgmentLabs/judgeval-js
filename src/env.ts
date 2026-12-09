@@ -1,7 +1,7 @@
 function getEnvVar(varName: string): string | null;
 function getEnvVar(varName: string, defaultValue: string): string;
 function getEnvVar(varName: string, defaultValue?: string): string | null {
-  const value = process.env[varName];
+  const value = globalThis.process?.env?.[varName];
   if (!value) {
     return defaultValue ?? null;
   }

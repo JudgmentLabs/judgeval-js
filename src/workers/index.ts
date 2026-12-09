@@ -32,6 +32,16 @@ export {
   wrapAnthropicManagedAgents,
   wrapOpenAI,
 } from "../instrumentation";
+export {
+  instrumentMcpServer,
+  markMcpCallError,
+  setMcpCaller,
+  type InstrumentMcpServerOptions,
+  type InstrumentableMcpServer,
+  type McpCaller,
+  type McpRequestInfo,
+  type McpToolDescriptor,
+} from "../instrumentation/mcp";
 export { WorkerSpanExporter } from "./WorkerSpanExporter";
 export { JudgmentSpanProcessor } from "../trace/processors/JudgmentSpanProcessor";
 export {

@@ -1,4 +1,3 @@
-import pc from "picocolors";
 import type { ExampleEvaluationRun } from "../internal/api/models";
 import type { Example } from "../data/Example";
 import { EvaluatorRunner } from "./EvaluatorRunner";
@@ -37,7 +36,7 @@ export class HostedEvaluatorRunner extends EvaluatorRunner<string> {
     payload: ExampleEvaluationRun,
   ): Promise<number> {
     await this._client.postV1projectsEvalQueueExamples(projectId, payload);
-    console.log(`${pc.green("\u2713")} Evaluation submitted`);
+    console.log("\u2713 Evaluation submitted");
     return examples.length;
   }
 }

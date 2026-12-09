@@ -1,4 +1,3 @@
-import pc from "picocolors";
 import type { JudgmentApiClient } from "../internal/api/client";
 import type {
   ExampleEvaluationRun,
@@ -78,7 +77,7 @@ export abstract class EvaluatorRunner<S extends string | Judge> {
       if (completed >= expectedCount) {
         const url = response.ui_results_url ?? "Failed to get UI results URL";
         console.log(
-          `${pc.green("\u2713")} Evals completed and saved in ${pc.bold(`${elapsed.toFixed(1)}s`)}`,
+          `\u2713 Evals completed and saved in ${elapsed.toFixed(1)}s`,
         );
         // The experiments alias now returns a union (legacy experiment rows |
         // offline test-run rows). This hosted runner only drives the legacy
@@ -108,22 +107,15 @@ export abstract class EvaluatorRunner<S extends string | Judge> {
 
       if (success) {
         passed++;
-        console.log(
-          `${pc.green("\u2713")} Example ${i + 1}: ${pc.green("PASSED")}`,
-        );
+        console.log(`\u2713 Example ${i + 1}: PASSED`);
       } else {
         failed++;
-        console.log(
-          `${pc.red("\u2717")} Example ${i + 1}: ${pc.red("FAILED")}`,
-        );
+        console.log(`\u2717 Example ${i + 1}: FAILED`);
       }
 
       for (const s of res.scorers) {
         const scoreStr = s.score !== null ? s.score.toFixed(3) : "N/A";
-        const colored = s.success ? pc.green(scoreStr) : pc.red(scoreStr);
-        console.log(
-          `  ${pc.dim(`${s.name}:`)} ${colored} ${pc.dim(`(threshold: ${s.threshold})`)}`,
-        );
+        console.log(`  ${s.name}: ${scoreStr} (threshold: ${s.threshold})`);
       }
 
       results.push({ success, scorers: res.scorers, example: examples[i] });
@@ -131,15 +123,11 @@ export abstract class EvaluatorRunner<S extends string | Judge> {
 
     console.log();
     if (passed === results.length) {
-      console.log(
-        `${pc.bold(pc.green("\u2713 All tests passed!"))} (${passed}/${results.length})`,
-      );
+      console.log(`\u2713 All tests passed! (${passed}/${results.length})`);
     } else {
-      console.log(
-        `${pc.bold(pc.yellow("\u26A0 Results:"))} ${pc.green(`${passed} passed`)} | ${pc.red(`${failed} failed`)}`,
-      );
+      console.log(`\u26A0 Results: ${passed} passed | ${failed} failed`);
     }
-    console.log(`${pc.dim("View full details:")} ${pc.underline(url)}`);
+    console.log(`View full details: ${url}`);
     console.log();
 
     if (assertTest && results.some((r) => !r.success)) {
@@ -183,12 +171,10 @@ export abstract class EvaluatorRunner<S extends string | Judge> {
     const createdAt = new Date().toISOString();
 
     console.log();
-    console.log(pc.bold(pc.cyan("Starting Evaluation")));
-    console.log(`${pc.dim("Run:")} ${evalRunName}`);
-    console.log(`${pc.dim("Project:")} ${this._projectName}`);
-    console.log(
-      `${pc.dim("Examples:")} ${examples.length} | ${pc.dim("Scorers:")} ${scorers.length}`,
-    );
+    console.log("Starting Evaluation");
+    console.log(`Run: ${evalRunName}`);
+    console.log(`Project: ${this._projectName}`);
+    console.log(`Examples: ${examples.length} | Scorers: ${scorers.length}`);
     console.log();
 
     const payload = this._buildPayload(
