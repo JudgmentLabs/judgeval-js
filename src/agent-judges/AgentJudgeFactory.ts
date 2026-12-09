@@ -320,12 +320,13 @@ function buildPromptVersion(
     : { ...version, scoreType };
 }
 
+// With no reasoningLevel the server keeps the judge's preset or model profile.
 function buildVersionConfig(source: PromptJudgeDetail, options: UpdateOptions) {
   const { definition } = source;
   return {
     prompt: options.prompt ?? definition.prompt,
     description: options.description ?? definition.description,
-    reasoningLevel: options.reasoningLevel ?? definition.reasoning_level,
+    reasoningLevel: options.reasoningLevel,
     minScore: options.minScore ?? definition.min_score,
     maxScore: options.maxScore ?? definition.max_score,
   };

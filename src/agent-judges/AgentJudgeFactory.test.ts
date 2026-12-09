@@ -220,13 +220,31 @@ describe("AgentJudgeFactory.update", () => {
           config: {
             prompt: "Updated.",
             description: null,
-            reasoningLevel: "lite",
             minScore: 0,
             maxScore: 1,
           },
           advancedSettings: ADVANCED_SETTINGS,
         },
       },
+    });
+    expect(JSON.stringify(patchBody(client))).not.toContain("reasoningLevel");
+  });
+
+  test("sends a reasoning level only when one is asked for", async () => {
+    const { factory, client } = makeFactory();
+
+    await factory.update({
+      judgeId: "judge-1",
+      prompt: "Updated.",
+      reasoningLevel: "high",
+    });
+
+    expect(patchBody(client).update.newVersion.config).toEqual({
+      prompt: "Updated.",
+      description: null,
+      reasoningLevel: "high",
+      minScore: 0,
+      maxScore: 1,
     });
   });
 
