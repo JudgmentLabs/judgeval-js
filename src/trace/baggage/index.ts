@@ -1,5 +1,6 @@
 import {
   type Baggage,
+  type BaggageEntry,
   type Context,
   createContextKey,
   propagation,
@@ -13,7 +14,9 @@ import { getTraceRuntime } from "../runtime";
  */
 
 /** Create a new {@link Baggage}, optionally pre-populated with entries. */
-export const createBaggage = propagation.createBaggage.bind(propagation);
+export function createBaggage(entries?: Record<string, BaggageEntry>): Baggage {
+  return propagation.createBaggage(entries);
+}
 
 const BAGGAGE_KEY = createContextKey("baggage");
 

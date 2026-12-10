@@ -29,7 +29,7 @@ import {
   serializeAttribute,
   Serializer,
 } from "../utils/serializer";
-import { Maybe } from "../utils/type-helpers";
+import type { Maybe } from "../utils/type-helpers";
 import { createBaggage, getBaggage, setBaggage } from "./baggage";
 import { extract } from "./propagation";
 import type { JudgmentSpanExporter } from "./exporters/JudgmentSpanExporter";
