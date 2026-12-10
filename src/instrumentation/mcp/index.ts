@@ -139,6 +139,7 @@ export interface InstrumentMcpServerOptions {
 
 interface CallRecord {
   error: unknown;
+  capturedError?: unknown;
   caller: McpCaller | undefined;
   identified?: boolean;
   failure?: { type: string; message?: string };
@@ -209,14 +210,19 @@ interface RegisteredTool {
   readonly outputSchema?: unknown;
 }
 
-type ToolStep = (...args: readonly unknown[]) => Promise<unknown>;
+type ToolStep = (this: HighLevelServer, ...args: unknown[]) => Promise<unknown>;
+
+const ERROR_WRAPPER_MARKER = Symbol("judgeval.mcp.errorWrapper");
+
+type MarkedToolStep = ToolStep & { [ERROR_WRAPPER_MARKER]?: true };
 
 interface HighLevelServer {
   readonly server?: ProtocolServer;
   readonly _registeredTools?: Readonly<Record<string, RegisteredTool>>;
-  validateToolInput?: ToolStep;
-  executeToolHandler?: ToolStep;
-  validateToolOutput?: ToolStep;
+  validateToolInput?: MarkedToolStep;
+  executeToolHandler?: MarkedToolStep;
+  validateToolOutput?: MarkedToolStep;
+  handleAutomaticTaskPolling?: MarkedToolStep;
 }
 
 /** Ownership is reusable only while the server's advertised contracts are stable. */
@@ -439,21 +445,29 @@ function captureToolErrors(highLevel: HighLevelServer): void {
     "validateToolInput",
     "executeToolHandler",
     "validateToolOutput",
+    "handleAutomaticTaskPolling",
   ] as const;
   for (const name of methods) {
     const original = highLevel[name];
-    if (typeof original !== "function") continue;
-    const bound = original.bind(highLevel);
-    highLevel[name] = async (...args) => {
+    if (typeof original !== "function" || original[ERROR_WRAPPER_MARKER])
+      continue;
+    const wrapped: MarkedToolStep = async function (
+      this: HighLevelServer,
+      ...args: unknown[]
+    ) {
+      const record = records.getStore();
+      if (record !== undefined) record.capturedError = undefined;
       try {
-        return await bound(...args);
+        const result = await original.apply(this, args);
+        if (record !== undefined) record.capturedError = undefined;
+        return result;
       } catch (error) {
-        const record = records.getStore();
-        if (record !== undefined && record.error === undefined)
-          record.error = error;
+        if (record !== undefined) record.capturedError = error;
         throw error;
       }
     };
+    wrapped[ERROR_WRAPPER_MARKER] = true;
+    highLevel[name] = wrapped;
   }
 }
 
@@ -916,7 +930,7 @@ function failureOf(
   options: InstrumentMcpServerOptions,
 ): { type: string; message?: string } {
   if (record.failure !== undefined) return record.failure;
-  const error = record.error;
+  const error = record.error ?? record.capturedError;
   const message =
     result?.content?.[0]?.text ??
     (error instanceof Error ? error.message : undefined);
@@ -943,18 +957,23 @@ function errorType(
   options: InstrumentMcpServerOptions,
 ): string {
   const code = (error as { readonly code?: unknown } | undefined)?.code;
+  const rawErrorText =
+    error instanceof Error && error.message ? error.message : undefined;
   const unknownTool = message === undefined ? null : UNKNOWN_TOOL.exec(message);
   if (unknownTool !== null) {
     return unknownTool[1] === "disabled" ? "tool_disabled" : "unknown_tool";
   }
-  if (message !== undefined && INVALID_OUTPUT.test(message)) {
+  if (
+    (message !== undefined && INVALID_OUTPUT.test(message)) ||
+    (rawErrorText !== undefined && INVALID_OUTPUT.test(rawErrorText))
+  ) {
     return "invalid_output";
   }
   const errorName = errorClassName(error);
   if (
     code === INVALID_PARAMS_CODE ||
-    errorName === "ZodError" ||
-    (message !== undefined && INVALID_INPUT.test(message))
+    (message !== undefined && INVALID_INPUT.test(message)) ||
+    (rawErrorText !== undefined && INVALID_INPUT.test(rawErrorText))
   ) {
     return "invalid_input";
   }
@@ -973,11 +992,14 @@ function errorType(
 
 function errorClassName(error: unknown): string | undefined {
   if (!(error instanceof Error)) return undefined;
-  if (error.name && error.name !== "Error") return error.name;
+  if (typeof error.name === "string" && error.name && error.name !== "Error")
+    return error.name;
   const ctorName = error.constructor?.name;
   return typeof ctorName === "string" && ctorName
     ? ctorName
-    : error.name || undefined;
+    : typeof error.name === "string" && error.name
+      ? error.name
+      : undefined;
 }
 
 function recordExceptionEvent(
@@ -986,7 +1008,7 @@ function recordExceptionEvent(
   failure: { readonly type: string; readonly message?: string },
   options: InstrumentMcpServerOptions,
 ): void {
-  const error = record.error;
+  const error = record.error ?? record.capturedError;
   const isError = error instanceof Error;
   const exceptionType = errorClassName(error) ?? failure.type;
   const rawErrorMessage = isError && error.message ? error.message : undefined;
@@ -1013,6 +1035,8 @@ function recordExceptionEvent(
   );
 }
 
+const STACK_FRAME_LINE = /^(?:\s+at\s|[A-Za-z0-9_$<>./]*@)/;
+
 function sanitizeStacktrace(
   error: Error,
   exceptionType: string,
@@ -1026,7 +1050,15 @@ function sanitizeStacktrace(
   if (rest.length > 0 && rest[0] !== "\n" && rest[0] !== "\r") return undefined;
   const prefix =
     message !== undefined ? `${exceptionType}: ${message}` : exceptionType;
-  return `${prefix}${rest}`.slice(0, MAX_STACKTRACE_LENGTH);
+  if (rest.length === 0) return prefix.slice(0, MAX_STACKTRACE_LENGTH);
+  const frames: string[] = [];
+  for (const line of rest.split(/\r?\n/).slice(1)) {
+    if (!STACK_FRAME_LINE.test(line)) break;
+    frames.push(line);
+  }
+  const formatted =
+    frames.length > 0 ? `${prefix}\n${frames.join("\n")}` : prefix;
+  return formatted.slice(0, MAX_STACKTRACE_LENGTH);
 }
 
 /** Applies the builder's redaction. If it fails, the text isn't sent at all. */
