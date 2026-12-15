@@ -35,9 +35,9 @@ import {
   RunnerError,
   emit,
   handOver,
-  resolveSuites,
   runOptions,
   runSuite,
+  selectSuites,
   wantedSuites,
   type HandedOverCase,
   type PlayRun,
@@ -300,7 +300,8 @@ async function playWithHarbor(
 
 /**
  * Run the named suites, or every suite in `judgment.json`, one container per
- * case. Returns how many cases failed.
+ * case. `cases` and `limit` play only some of each suite's cases, as they do
+ * without Harbor. Returns how many cases failed.
  */
 export async function runSuites(
   root: string,
@@ -309,6 +310,8 @@ export async function runSuites(
     candidate: string | undefined;
     retryFailures: boolean;
     concurrency: number;
+    cases: string[];
+    limit: number | undefined;
     /** More variables of this process to pass on to every container, by name. */
     variables: string[];
     /** The folder Docker builds from, when not the root. */
@@ -318,6 +321,12 @@ export async function runSuites(
   const { project, wanted } = wantedSuites(root, suites);
   const harbor = harborCommand();
   const client = await Judgeval.create({ projectName: project });
+  const selected = await selectSuites(
+    client,
+    wanted,
+    options.cases,
+    options.limit,
+  );
   // Harbor reads each value from this process's environment. Only set values
   // are passed on: an empty JUDGMENT_API_URL would replace the default one.
   const envFile = join(root, ".env");
@@ -360,7 +369,7 @@ export async function runSuites(
     concurrency: options.concurrency,
   };
   let failures = 0;
-  for (const [suiteId, name] of await resolveSuites(client, wanted)) {
+  for (const [suiteId, name, picked] of selected) {
     const result = await runSuite(
       client,
       suiteId,
@@ -368,7 +377,7 @@ export async function runSuites(
       (id, label, startOptions) =>
         playWithHarbor(client, setup, id, label, startOptions),
       options.retryFailures,
-      runOptions(options.candidate),
+      { ...runOptions(options.candidate), case_filter: picked },
     );
     emit(result.markdown, result.text);
     failures += result.failures;

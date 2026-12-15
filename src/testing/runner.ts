@@ -37,6 +37,7 @@ import {
   agentTracer,
   hasActiveTracer,
   playCase,
+  type CaseFilter,
   type CaseResult,
   type EnvironmentDefinition,
   type RunCase,
@@ -44,6 +45,7 @@ import {
   type RunStage,
   type StartRunOptions,
   type StartedCase,
+  type TestCase,
 } from "./index";
 
 export const CONFIG_DIR = ".judgment";
@@ -274,6 +276,84 @@ export async function resolveSuites(
     found.set(suite.test_suite_id, suite.name);
   }
   return found;
+}
+
+/** The ID of the one case that `want` is the ID or exact name of. */
+function caseId(cases: TestCase[], want: string, suiteName: string): string {
+  if (cases.some((c) => c.case_id === want)) return want;
+  const matches = cases.filter((c) => c.name === want).map((c) => c.case_id);
+  const suite = `in the test suite ${JSON.stringify(suiteName)}`;
+  if (matches.length === 0) {
+    throw new RunnerError(
+      `No case with the name or ID ${JSON.stringify(want)} ${suite}.`,
+    );
+  }
+  if (matches.length > 1) {
+    throw new RunnerError(
+      `${matches.length} cases are named ${JSON.stringify(want)} ${suite}. ` +
+        `Pass one by its ID: ${matches.join(", ")}.`,
+    );
+  }
+  return matches[0];
+}
+
+/**
+ * The `case_filter` for the cases `--case` and `--limit` pick, or undefined
+ * for every case.
+ *
+ * The wanted cases, each given by ID or exact name, in the suite's order;
+ * then the first `limit` of them.
+ */
+export async function selectCases(
+  client: Judgeval,
+  suiteId: string,
+  suiteName: string,
+  wantedCases: string[],
+  limit: number | undefined,
+): Promise<CaseFilter | undefined> {
+  if (wantedCases.length === 0 && limit === undefined) return undefined;
+  const cases = await pages(
+    (offset) => client.testSuites.listCases(suiteId, { offset }),
+    "cases",
+  );
+  let ids = cases.map((c) => c.case_id);
+  if (wantedCases.length > 0) {
+    const chosen = new Set(
+      wantedCases.map((want) => caseId(cases, want, suiteName)),
+    );
+    ids = ids.filter((id) => chosen.has(id));
+  }
+  // An empty suite has nothing to pick from, and no filter plays nothing too.
+  return ids.length > 0
+    ? { kind: "case_ids", case_ids: ids.slice(0, limit) }
+    : undefined;
+}
+
+/**
+ * Each wanted suite's ID, name and `case_filter`.
+ *
+ * Every suite is checked before any is played, so a mistyped case spends nothing.
+ */
+export async function selectSuites(
+  client: Judgeval,
+  wantedSuites: string[],
+  wantedCases: string[],
+  limit: number | undefined,
+): Promise<
+  [suiteId: string, suiteName: string, filter: CaseFilter | undefined][]
+> {
+  const selected: [string, string, CaseFilter | undefined][] = [];
+  for (const [suiteId, suiteName] of await resolveSuites(
+    client,
+    wantedSuites,
+  )) {
+    selected.push([
+      suiteId,
+      suiteName,
+      await selectCases(client, suiteId, suiteName, wantedCases, limit),
+    ]);
+  }
+  return selected;
 }
 
 /** A link's label, and the run's page or, when the app's address is unknown, its ID. */
@@ -527,19 +607,26 @@ export function runOptions(candidate: string | undefined): StartRunOptions {
   };
 }
 
-/** Run the named suites, or every suite in `judgment.json`. Returns how many cases failed. */
+/**
+ * Run the named suites, or every suite in `judgment.json`. Returns how many cases failed.
+ *
+ * `cases` and `limit` play only some of each suite's cases: see `selectCases`.
+ */
 export async function runSuites(
   root: string,
   suites: string[],
   candidate: string | undefined,
   retryFailures: boolean,
   concurrency: number,
+  cases: string[] = [],
+  limit?: number,
 ): Promise<number> {
   const { project, wanted } = wantedSuites(root, suites);
   const runCase = await loadTracedRun(root, project);
   const client = await Judgeval.create({ projectName: project });
   let failures = 0;
-  for (const [suiteId, name] of await resolveSuites(client, wanted)) {
+  const selected = await selectSuites(client, wanted, cases, limit);
+  for (const [suiteId, name, picked] of selected) {
     // Reported as each suite finishes, so a later suite's error loses nothing.
     const result = await runSuite(
       client,
@@ -551,7 +638,7 @@ export async function runSuites(
           maxConcurrency: concurrency,
         }),
       retryFailures,
-      runOptions(candidate),
+      { ...runOptions(candidate), case_filter: picked },
     );
     emit(result.markdown, result.text);
     failures += result.failures;

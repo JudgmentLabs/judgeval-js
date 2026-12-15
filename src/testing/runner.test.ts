@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -9,11 +9,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Judgeval } from "../Judgeval";
+import { Judgeval } from "../Judgeval";
 import { runCli } from "./cli";
 import { pull, push, status } from "./environments";
 import { taskToml } from "./harbor";
-import type { CaseResult, EnvironmentDefinition } from "./index";
+import type {
+  CaseFilter,
+  CaseResult,
+  EnvironmentDefinition,
+  StartRunOptions,
+} from "./index";
 import {
   RunnerError,
   failedCheckLines,
@@ -22,6 +27,8 @@ import {
   loadRun,
   report,
   runSuite,
+  selectCases,
+  selectSuites,
   summary,
 } from "./runner";
 
@@ -295,4 +302,154 @@ test("a retry reruns only the failed cases, and a case that then passes counts a
   expect(result.text.split("\n")[0]).toBe(
     "Baseline: 2 passed, 1 failed, 3 total",
   );
+});
+
+/** A client whose suites each have these [ID, name] cases, a page each. */
+function suiteCases(...cases: [string, string][]): Judgeval {
+  return {
+    testSuites: {
+      list: () =>
+        Promise.resolve({
+          test_suites: [
+            { test_suite_id: "t1", name: "Baseline" },
+            { test_suite_id: "t2", name: "Other" },
+          ],
+          next_offset: null,
+        }),
+      listCases: (_suite: string, { offset }: { offset: number }) =>
+        Promise.resolve({
+          cases: cases.slice(offset, offset + 1).map(([case_id, name]) => ({
+            case_id,
+            name,
+          })),
+          next_offset: offset + 1 < cases.length ? offset + 1 : null,
+        }),
+    },
+  } as unknown as Judgeval;
+}
+
+const caseIds = (case_ids: string[]): CaseFilter => ({
+  kind: "case_ids",
+  case_ids,
+});
+
+describe("--case and --limit", () => {
+  test("pick cases by ID or name in the suite's order, then the first limit", async () => {
+    const client = suiteCases(
+      ["c1", "Refund"],
+      ["c2", "Exchange"],
+      ["c3", "Refund late"],
+    );
+    const select = (wanted: string[], limit?: number) =>
+      selectCases(client, "t1", "Baseline", wanted, limit);
+
+    expect(await select([])).toBeUndefined();
+    expect(await select(["Refund late", "c1"])).toEqual(caseIds(["c1", "c3"]));
+    expect(await select([], 2)).toEqual(caseIds(["c1", "c2"]));
+    expect(await select(["c3", "Exchange", "c1"], 2)).toEqual(
+      caseIds(["c1", "c2"]),
+    );
+    expect(
+      await selectCases(suiteCases(), "t1", "Baseline", [], 3),
+    ).toBeUndefined();
+  });
+
+  test("refuse an unknown case and a name two cases share", async () => {
+    const client = suiteCases(["c1", "Refund"], ["c2", "Refund"]);
+
+    await expect(
+      selectCases(client, "t1", "Baseline", ["c1", "Nope"], undefined),
+    ).rejects.toThrow(
+      new RunnerError(
+        'No case with the name or ID "Nope" in the test suite "Baseline".',
+      ),
+    );
+    await expect(
+      selectCases(client, "t1", "Baseline", ["Refund"], undefined),
+    ).rejects.toThrow(
+      new RunnerError(
+        '2 cases are named "Refund" in the test suite "Baseline". Pass one by its ID: c1, c2.',
+      ),
+    );
+  });
+
+  test("apply to every suite, as each one's run options", async () => {
+    const client = suiteCases(["c1", "Refund"], ["c2", "Exchange"]);
+
+    expect(await selectSuites(client, ["t1", "Other"], ["c2"], 1)).toEqual([
+      ["t1", "Baseline", caseIds(["c2"])],
+      ["t2", "Other", caseIds(["c2"])],
+    ]);
+    expect(await selectSuites(client, ["t1"], [], undefined)).toEqual([
+      ["t1", "Baseline", undefined],
+    ]);
+  });
+
+  test("a retry stays among the picked cases", async () => {
+    const filters: unknown[] = [];
+    const client = {
+      testRuns: { url: () => null },
+      testSuites: {
+        listCases: () => Promise.resolve({ cases: [], next_offset: null }),
+      },
+    } as unknown as Judgeval;
+
+    const result = await runSuite(
+      client,
+      "t1",
+      "Baseline",
+      (_suiteId, _label, options) => {
+        filters.push(options.case_filter);
+        const retry = filters.length > 1;
+        return Promise.resolve({
+          run_id: retry ? "r2" : "r1",
+          results: (retry
+            ? [{ case_id: "c2", passed: true, checks: [] }]
+            : [
+                { case_id: "c1", passed: true, checks: [] },
+                failedCase,
+              ]) as CaseResult[],
+        });
+      },
+      true,
+      { case_filter: { kind: "case_ids", case_ids: ["c1", "c2"] } },
+    );
+
+    expect(filters).toEqual([caseIds(["c1", "c2"]), caseIds(["c2"])]);
+    expect(result.failures).toBe(0);
+  });
+
+  test("the command starts the run with only the picked cases", async () => {
+    init(root, "support-agent", ["Baseline"]);
+    writeFileSync(
+      join(root, ".judgment", "run.ts"),
+      "export function run() {}\n",
+    );
+    const filters: unknown[] = [];
+    const client = suiteCases(["c1", "Refund"], ["c2", "Exchange"]);
+    Object.assign(client, {
+      testRuns: {
+        url: () => null,
+        run: (_suite: string, _runCase: unknown, options: StartRunOptions) => {
+          filters.push(options.case_filter);
+          return Promise.resolve({ run_id: "r1", results: [] });
+        },
+      },
+    });
+    const create = spyOn(Judgeval, "create").mockResolvedValue(client);
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      const picked = ["--case", "Exchange", "--case", "c1", "--limit", "1"];
+      expect(await runCli(["test", "run", ...picked])).toBe(0);
+      expect(await runCli(["test", "run", "--case", "Nope"])).toBe(2);
+    } finally {
+      process.chdir(cwd);
+      create.mockRestore();
+      log.mockRestore();
+    }
+
+    expect(filters).toEqual([caseIds(["c1"])]);
+  });
 });
