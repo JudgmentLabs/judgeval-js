@@ -36,6 +36,8 @@ Run test suites against the agent in this folder.
               --candidate TEXT     What is being tested, such as a git SHA or a model name
               --retry-failures     Run failed cases once more and count a case that then passes as passed
               --concurrency N      How many cases to run at a time (default 4)
+              --case NAME          Play only this case, by ID or name, of each suite; repeat for each
+              --limit N            Play only the first N cases of each suite, or of the ones --case names
               --harbor             Play each case in its own container with Harbor, from the Dockerfile here
               --env NAME           With --harbor: a variable to pass to the containers, besides Judgment's and .env's; repeat for each
               --docker-context DIR With --harbor: the folder Docker builds from, when the Dockerfile needs files above this one
@@ -64,6 +66,8 @@ const OPTIONS = {
   "retry-failures": { type: "boolean" },
   concurrency: { type: "string" },
   harbor: { type: "boolean" },
+  case: { type: "string", multiple: true },
+  limit: { type: "string" },
   env: { type: "string", multiple: true },
   "docker-context": { type: "string" },
   out: { type: "string", short: "o" },
@@ -215,11 +219,18 @@ async function runCommand(invocation: Invocation): Promise<number> {
     values.concurrency ?? "4",
     true,
   );
+  const cases = values.case ?? [];
+  const limit =
+    values.limit === undefined
+      ? undefined
+      : positiveNumber("limit", values.limit, true);
   const failures = values.harbor
     ? await harbor.runSuites(root, suites, {
         candidate: values.candidate,
         retryFailures: retry,
         concurrency,
+        cases,
+        limit,
         variables: values.env ?? [],
         context: values["docker-context"]
           ? resolve(values["docker-context"])
@@ -231,6 +242,8 @@ async function runCommand(invocation: Invocation): Promise<number> {
         values.candidate,
         retry,
         concurrency,
+        cases,
+        limit,
       );
   if (failures > 0) console.error(`${failures} test case(s) failed`);
   return failures > 0 ? 1 : 0;
