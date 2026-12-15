@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -9,11 +9,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Judgeval } from "../Judgeval";
+import { Judgeval } from "../Judgeval";
 import { runCli } from "./cli";
 import { pull, push, status } from "./environments";
 import { taskToml } from "./harbor";
-import type { CaseFilter, CaseResult, EnvironmentDefinition } from "./index";
+import type {
+  CaseFilter,
+  CaseResult,
+  EnvironmentDefinition,
+  StartRunOptions,
+} from "./index";
 import {
   RunnerError,
   failedCheckLines,
@@ -372,11 +377,11 @@ describe("--case and --limit", () => {
     const client = suiteCases(["c1", "Refund"], ["c2", "Exchange"]);
 
     expect(await selectSuites(client, ["t1", "Other"], ["c2"], 1)).toEqual([
-      ["t1", "Baseline", { case_filter: caseIds(["c2"]) }],
-      ["t2", "Other", { case_filter: caseIds(["c2"]) }],
+      ["t1", "Baseline", caseIds(["c2"])],
+      ["t2", "Other", caseIds(["c2"])],
     ]);
     expect(await selectSuites(client, ["t1"], [], undefined)).toEqual([
-      ["t1", "Baseline", {}],
+      ["t1", "Baseline", undefined],
     ]);
   });
 
@@ -414,14 +419,37 @@ describe("--case and --limit", () => {
     expect(result.failures).toBe(0);
   });
 
-  test("the command exits 2 for a --limit that is not a positive whole number", async () => {
+  test("the command starts the run with only the picked cases", async () => {
+    init(root, "support-agent", ["Baseline"]);
+    writeFileSync(
+      join(root, ".judgment", "run.ts"),
+      "export function run() {}\n",
+    );
+    const filters: unknown[] = [];
+    const client = suiteCases(["c1", "Refund"], ["c2", "Exchange"]);
+    Object.assign(client, {
+      testRuns: {
+        url: () => null,
+        run: (_suite: string, _runCase: unknown, options: StartRunOptions) => {
+          filters.push(options.case_filter);
+          return Promise.resolve({ run_id: "r1", results: [] });
+        },
+      },
+    });
+    const create = spyOn(Judgeval, "create").mockResolvedValue(client);
+    const log = spyOn(console, "log").mockImplementation(() => {});
     const cwd = process.cwd();
     process.chdir(root);
     try {
-      expect(await runCli(["test", "run", "--limit", "0"])).toBe(2);
-      expect(await runCli(["test", "run", "--limit", "1.5"])).toBe(2);
+      const picked = ["--case", "Exchange", "--case", "c1", "--limit", "1"];
+      expect(await runCli(["test", "run", ...picked])).toBe(0);
+      expect(await runCli(["test", "run", "--case", "Nope"])).toBe(2);
     } finally {
       process.chdir(cwd);
+      create.mockRestore();
+      log.mockRestore();
     }
+
+    expect(filters).toEqual([caseIds(["c1"])]);
   });
 });

@@ -45,6 +45,7 @@ import {
   type RunStage,
   type StartRunOptions,
   type StartedCase,
+  type TestCase,
 } from "./index";
 
 export const CONFIG_DIR = ".judgment";
@@ -277,6 +278,25 @@ export async function resolveSuites(
   return found;
 }
 
+/** The ID of the one case that `want` is the ID or exact name of. */
+function caseId(cases: TestCase[], want: string, suiteName: string): string {
+  if (cases.some((c) => c.case_id === want)) return want;
+  const matches = cases.filter((c) => c.name === want).map((c) => c.case_id);
+  const suite = `in the test suite ${JSON.stringify(suiteName)}`;
+  if (matches.length === 0) {
+    throw new RunnerError(
+      `No case with the name or ID ${JSON.stringify(want)} ${suite}.`,
+    );
+  }
+  if (matches.length > 1) {
+    throw new RunnerError(
+      `${matches.length} cases are named ${JSON.stringify(want)} ${suite}. ` +
+        `Pass one by its ID: ${matches.join(", ")}.`,
+    );
+  }
+  return matches[0];
+}
+
 /**
  * The `case_filter` for the cases `--case` and `--limit` pick, or undefined
  * for every case.
@@ -287,36 +307,20 @@ export async function resolveSuites(
 export async function selectCases(
   client: Judgeval,
   suiteId: string,
-  name: string,
-  wanted: string[],
+  suiteName: string,
+  wantedCases: string[],
   limit: number | undefined,
 ): Promise<CaseFilter | undefined> {
-  if (wanted.length === 0 && limit === undefined) return undefined;
+  if (wantedCases.length === 0 && limit === undefined) return undefined;
   const cases = await pages(
     (offset) => client.testSuites.listCases(suiteId, { offset }),
     "cases",
   );
   let ids = cases.map((c) => c.case_id);
-  if (wanted.length > 0) {
-    const chosen = new Set<string>();
-    for (const want of wanted) {
-      const matches = ids.includes(want)
-        ? [want]
-        : cases.filter((c) => c.name === want).map((c) => c.case_id);
-      const suite = `in the test suite ${JSON.stringify(name)}`;
-      if (matches.length === 0) {
-        throw new RunnerError(
-          `No case with the name or ID ${JSON.stringify(want)} ${suite}.`,
-        );
-      }
-      if (matches.length > 1) {
-        throw new RunnerError(
-          `${matches.length} cases are named ${JSON.stringify(want)} ${suite}. ` +
-            `Pass one by its ID: ${matches.join(", ")}.`,
-        );
-      }
-      chosen.add(matches[0]);
-    }
+  if (wantedCases.length > 0) {
+    const chosen = new Set(
+      wantedCases.map((want) => caseId(cases, want, suiteName)),
+    );
     ids = ids.filter((id) => chosen.has(id));
   }
   // An empty suite has nothing to pick from, and no filter plays nothing too.
@@ -332,14 +336,22 @@ export async function selectCases(
  */
 export async function selectSuites(
   client: Judgeval,
-  wanted: string[],
-  cases: string[],
+  wantedSuites: string[],
+  wantedCases: string[],
   limit: number | undefined,
-): Promise<[suiteId: string, name: string, options: StartRunOptions][]> {
-  const selected: [string, string, StartRunOptions][] = [];
-  for (const [suiteId, name] of await resolveSuites(client, wanted)) {
-    const filter = await selectCases(client, suiteId, name, cases, limit);
-    selected.push([suiteId, name, filter ? { case_filter: filter } : {}]);
+): Promise<
+  [suiteId: string, suiteName: string, filter: CaseFilter | undefined][]
+> {
+  const selected: [string, string, CaseFilter | undefined][] = [];
+  for (const [suiteId, suiteName] of await resolveSuites(
+    client,
+    wantedSuites,
+  )) {
+    selected.push([
+      suiteId,
+      suiteName,
+      await selectCases(client, suiteId, suiteName, wantedCases, limit),
+    ]);
   }
   return selected;
 }
@@ -626,7 +638,7 @@ export async function runSuites(
           maxConcurrency: concurrency,
         }),
       retryFailures,
-      { ...runOptions(candidate), ...picked },
+      { ...runOptions(candidate), case_filter: picked },
     );
     emit(result.markdown, result.text);
     failures += result.failures;

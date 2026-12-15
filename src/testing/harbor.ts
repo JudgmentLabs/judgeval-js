@@ -377,7 +377,7 @@ export async function runSuites(
       (id, label, startOptions) =>
         playWithHarbor(client, setup, id, label, startOptions),
       options.retryFailures,
-      { ...runOptions(options.candidate), ...picked },
+      { ...runOptions(options.candidate), case_filter: picked },
     );
     emit(result.markdown, result.text);
     failures += result.failures;

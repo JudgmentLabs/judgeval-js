@@ -38,6 +38,7 @@ Run test suites against the agent in this folder.
               --concurrency N      How many cases to run at a time (default 4)
               --case NAME          Play only this case, by ID or name, of each suite; repeat for each
               --limit N            Play only the first N cases of each suite, or of the ones --case names
+                                   Each suite must contain every case that --case names
               --harbor             Play each case in its own container with Harbor, from the Dockerfile here
               --env NAME           With --harbor: a variable to pass to the containers, besides Judgment's and .env's; repeat for each
               --docker-context DIR With --harbor: the folder Docker builds from, when the Dockerfile needs files above this one
