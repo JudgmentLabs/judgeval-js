@@ -321,7 +321,7 @@ test("with a baseline, the report compares each metric with it, or says there is
         delta_pct: 0.125,
       },
       {
-        name: "tool_calls",
+        name: "P(success | retry)",
         rollup: "mean",
         cases_compared: 2,
         value: 2.5,
@@ -338,7 +338,10 @@ test("with a baseline, the report compares each metric with it, or says there is
     ({
       testRuns: {
         url: (_suite: string, runId: string) => `https://app/runs/${runId}`,
-        get: () => Promise.resolve({ baseline_run_id: baselineRunId }),
+        get: () => {
+          lookups++;
+          return Promise.resolve({ baseline_run_id: baselineRunId });
+        },
         compare: (runId: string) =>
           Promise.resolve(runId === "r1" ? comparison : undefined),
       },
@@ -350,6 +353,7 @@ test("with a baseline, the report compares each metric with it, or says there is
           }),
       },
     }) as unknown as Judgeval;
+  let lookups = 0;
   const playRun = () =>
     Promise.resolve({
       run_id: "r1",
@@ -387,7 +391,7 @@ test("with a baseline, the report compares each metric with it, or says there is
       "|---|---|---|---|",
       "| Pass rate | 63% | 50% | +13 pts |",
       "| cost_usd (sum) | 0.0123 | 0.01 | +13% |",
-      "| tool_calls (mean) | 2.5 | 0 | +2.5 |",
+      "| P(success \\| retry) (mean) | 2.5 | 0 | +2.5 |",
       "",
       "Newly failing: Greets back",
     ].join("\n"),
@@ -402,6 +406,32 @@ test("with a baseline, the report compares each metric with it, or says there is
       "No baseline run to compare with yet.",
     ].join("\n"),
   );
+  const head = [
+    "Baseline: 1 passed, 1 failed, 2 total",
+    "  FAILED Greets back",
+    "    Replied: expected eq Replied, got Silent",
+    "      The agent said nothing",
+    "  Run: https://app/runs/r1",
+  ];
+  expect(compared.text).toBe(
+    [
+      ...head,
+      "  Compared with the baseline run over 2 cases: https://app/runs/r0",
+      "    Pass rate: 63% (baseline 50%, +13 pts)",
+      "    cost_usd (sum): 0.0123 (baseline 0.01, +13%)",
+      "    P(success | retry) (mean): 2.5 (baseline 0, +2.5)",
+      "    Newly failing: Greets back",
+    ].join("\n"),
+  );
+  expect(none.text).toBe(
+    [...head, "  No baseline run to compare with yet."].join("\n"),
+  );
+
+  lookups = 0;
+  await runSuite(suite("r0"), "s1", "Baseline", playRun as never, false, {
+    baseline: undefined,
+  });
+  expect(lookups).toBe(0);
 });
 
 /** A client whose suites each have these [ID, name] cases, a page each. */

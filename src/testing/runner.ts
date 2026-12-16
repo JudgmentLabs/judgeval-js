@@ -47,6 +47,7 @@ import {
   type StartedCase,
   type TestCase,
   comparisonReport,
+  comparisonSummary,
 } from "./index";
 
 export const CONFIG_DIR = ".judgment";
@@ -567,20 +568,20 @@ export async function runSuite(
     failures + changed,
   );
   let markdown = report(name, results, caseNames, links);
+  let text = summary(name, results, caseNames, links);
   if (comparison) {
     const baselineUrl = client.testRuns.url(
       suiteId,
       comparison.baseline_run_id,
     );
     markdown += `\n\n${comparisonReport(comparison, baselineUrl, caseNames)}`;
+    const compared = comparisonSummary(comparison, baselineUrl, caseNames);
+    text += `\n${compared.replace(/^/gm, "  ")}`;
   } else if (options.baseline) {
     markdown += "\n\nNo baseline run to compare with yet.";
+    text += "\n  No baseline run to compare with yet.";
   }
-  return {
-    markdown,
-    text: summary(name, results, caseNames, links),
-    failures,
-  };
+  return { markdown, text, failures };
 }
 
 /** Print a suite's summary and add its report to the GitHub Actions job summary. */
