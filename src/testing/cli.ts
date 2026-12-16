@@ -39,6 +39,7 @@ Run test suites against the agent in this folder.
               --case NAME          Play only this case, by ID or name, of each suite; repeat for each
               --limit N            Play only the first N cases of each suite, or of the ones --case names
                                    Each suite must contain every case that --case names
+              --baseline PREFIX    Compare each run with the newest fully scored run whose candidate starts with PREFIX, such as main-
               --harbor             Play each case in its own container with Harbor, from the Dockerfile here
               --env NAME           With --harbor: a variable to pass to the containers, besides Judgment's and .env's; repeat for each
               --docker-context DIR With --harbor: the folder Docker builds from, when the Dockerfile needs files above this one
@@ -69,6 +70,7 @@ const OPTIONS = {
   harbor: { type: "boolean" },
   case: { type: "string", multiple: true },
   limit: { type: "string" },
+  baseline: { type: "string" },
   env: { type: "string", multiple: true },
   "docker-context": { type: "string" },
   out: { type: "string", short: "o" },
@@ -232,6 +234,7 @@ async function runCommand(invocation: Invocation): Promise<number> {
         concurrency,
         cases,
         limit,
+        baseline: values.baseline,
         variables: values.env ?? [],
         context: values["docker-context"]
           ? resolve(values["docker-context"])
@@ -245,6 +248,7 @@ async function runCommand(invocation: Invocation): Promise<number> {
         concurrency,
         cases,
         limit,
+        values.baseline,
       );
   if (failures > 0) console.error(`${failures} test case(s) failed`);
   return failures > 0 ? 1 : 0;

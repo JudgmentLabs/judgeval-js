@@ -134,6 +134,8 @@ export {
   type TestRunComparison,
   type TestRun,
   TestRunTimeoutError,
+  comparisonReport,
+  comparisonSummary,
   currentEnvironment,
   mockable,
   playCase,

@@ -304,6 +304,136 @@ test("a retry reruns only the failed cases, and a case that then passes counts a
   );
 });
 
+test("with a baseline, the report compares each metric with it, or says there is none", async () => {
+  const comparison = {
+    run_id: "r1",
+    baseline_run_id: "r0",
+    cases_compared: 2,
+    pass_rate: { value: 0.625, baseline_value: 0.5 },
+    metrics: [
+      {
+        name: "cost_usd",
+        rollup: "sum",
+        cases_compared: 2,
+        value: 0.0123,
+        baseline_value: 0.01,
+        delta: 0.0023,
+        delta_pct: 0.125,
+      },
+      {
+        name: "P(success | retry)",
+        rollup: "mean",
+        cases_compared: 2,
+        value: 2.5,
+        baseline_value: 0,
+        delta: 2.5,
+        delta_pct: null,
+      },
+    ],
+    newly_failing: ["c2"],
+    newly_passing: [],
+    cases: [],
+  };
+  const suite = (baselineRunId: string | null) =>
+    ({
+      testRuns: {
+        url: (_suite: string, runId: string) => `https://app/runs/${runId}`,
+        get: () => {
+          lookups++;
+          return Promise.resolve({ baseline_run_id: baselineRunId });
+        },
+        compare: (runId: string) =>
+          Promise.resolve(runId === "r1" ? comparison : undefined),
+      },
+      testSuites: {
+        listCases: () =>
+          Promise.resolve({
+            cases: [{ case_id: "c2", name: "Greets back" }],
+            next_offset: null,
+          }),
+      },
+    }) as unknown as Judgeval;
+  let lookups = 0;
+  const playRun = () =>
+    Promise.resolve({
+      run_id: "r1",
+      results: [{ case_id: "c1", passed: true, checks: [] }, failedCase],
+    });
+  const options = { baseline: { candidate_prefix: "main-" } };
+
+  const compared = await runSuite(
+    suite("r0"),
+    "s1",
+    "Baseline",
+    playRun as never,
+    false,
+    options,
+  );
+  const none = await runSuite(
+    suite(null),
+    "s1",
+    "Baseline",
+    playRun as never,
+    false,
+    options,
+  );
+
+  expect(compared.markdown).toBe(
+    [
+      "### Baseline: 1/2 passed ([run](https://app/runs/r1))",
+      "- **Greets back**",
+      "  - Replied: expected eq `Replied`, got `Silent`",
+      "    - The agent said nothing",
+      "",
+      "Compared with the [baseline run](https://app/runs/r0) over 2 cases:",
+      "",
+      "| Metric | This run | Baseline | Change |",
+      "|---|---|---|---|",
+      "| Pass rate | 63% | 50% | +13 pts |",
+      "| cost_usd (sum) | 0.0123 | 0.01 | +13% |",
+      "| P(success \\| retry) (mean) | 2.5 | 0 | +2.5 |",
+      "",
+      "Newly failing: Greets back",
+    ].join("\n"),
+  );
+  expect(none.markdown).toBe(
+    [
+      "### Baseline: 1/2 passed ([run](https://app/runs/r1))",
+      "- **Greets back**",
+      "  - Replied: expected eq `Replied`, got `Silent`",
+      "    - The agent said nothing",
+      "",
+      "No baseline run to compare with yet.",
+    ].join("\n"),
+  );
+  const head = [
+    "Baseline: 1 passed, 1 failed, 2 total",
+    "  FAILED Greets back",
+    "    Replied: expected eq Replied, got Silent",
+    "      The agent said nothing",
+    "  Run: https://app/runs/r1",
+  ];
+  expect(compared.text).toBe(
+    [
+      ...head,
+      "  Compared with the baseline run over 2 cases: https://app/runs/r0",
+      "    Pass rate: 63% (baseline 50%, +13 pts)",
+      "    cost_usd (sum): 0.0123 (baseline 0.01, +13%)",
+      "    P(success | retry) (mean): 2.5 (baseline 0, +2.5)",
+      "    Newly failing: Greets back",
+    ].join("\n"),
+  );
+  expect(none.text).toBe(
+    [...head, "  No baseline run to compare with yet."].join("\n"),
+  );
+
+  lookups = 0;
+  await runSuite(suite("r0"), "s1", "Baseline", playRun as never, false, {
+    baseline: undefined,
+  });
+  expect(lookups).toBe(0);
+});
+
 /** A client whose suites each have these [ID, name] cases, a page each. */
 function suiteCases(...cases: [string, string][]): Judgeval {
   return {
@@ -419,19 +549,20 @@ describe("--case and --limit", () => {
     expect(result.failures).toBe(0);
   });
 
-  test("the command starts the run with only the picked cases", async () => {
+  test("the command starts the run with only the picked cases and the baseline", async () => {
     init(root, "support-agent", ["Baseline"]);
     writeFileSync(
       join(root, ".judgment", "run.ts"),
       "export function run() {}\n",
     );
-    const filters: unknown[] = [];
+    const started: StartRunOptions[] = [];
     const client = suiteCases(["c1", "Refund"], ["c2", "Exchange"]);
     Object.assign(client, {
       testRuns: {
         url: () => null,
+        get: () => Promise.resolve({ baseline_run_id: null }),
         run: (_suite: string, _runCase: unknown, options: StartRunOptions) => {
-          filters.push(options.case_filter);
+          started.push(options);
           return Promise.resolve({ run_id: "r1", results: [] });
         },
       },
@@ -442,6 +573,7 @@ describe("--case and --limit", () => {
     process.chdir(root);
     try {
       const picked = ["--case", "Exchange", "--case", "c1", "--limit", "1"];
+      picked.push("--baseline", "main-");
       expect(await runCli(["test", "run", ...picked])).toBe(0);
       expect(await runCli(["test", "run", "--case", "Nope"])).toBe(2);
     } finally {
@@ -450,6 +582,8 @@ describe("--case and --limit", () => {
       log.mockRestore();
     }
 
-    expect(filters).toEqual([caseIds(["c1"])]);
+    expect(
+      started.map((options) => [options.case_filter, options.baseline]),
+    ).toEqual([[caseIds(["c1"]), { candidate_prefix: "main-" }]]);
   });
 });

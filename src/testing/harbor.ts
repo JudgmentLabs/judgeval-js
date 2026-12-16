@@ -312,6 +312,8 @@ export async function runSuites(
     concurrency: number;
     cases: string[];
     limit: number | undefined;
+    /** Compare each run with the newest run whose candidate starts with this. */
+    baseline?: string;
     /** More variables of this process to pass on to every container, by name. */
     variables: string[];
     /** The folder Docker builds from, when not the root. */
@@ -377,7 +379,10 @@ export async function runSuites(
       (id, label, startOptions) =>
         playWithHarbor(client, setup, id, label, startOptions),
       options.retryFailures,
-      { ...runOptions(options.candidate), case_filter: picked },
+      {
+        ...runOptions(options.candidate, options.baseline),
+        case_filter: picked,
+      },
     );
     emit(result.markdown, result.text);
     failures += result.failures;
