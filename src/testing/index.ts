@@ -383,6 +383,66 @@ export type MetricSummary =
 /** A run compared with its baseline; see `TestRunsFactory.compare`. */
 export type TestRunComparison = components["schemas"]["TestRunComparison"];
 
+/** A metric value rounded to 4 decimals, without trailing zeros. */
+const metricValue = (value: number): string =>
+  String(Math.round(value * 1e4) / 1e4);
+
+const signed = (text: string): string =>
+  text.startsWith("-") ? text : `+${text}`;
+
+/**
+ * A run against its baseline, from `testRuns.compare`, as Markdown: a table of
+ * the pass rate and each metric in both runs with the change, then the cases
+ * whose outcome changed, by name where `caseNames` has it.
+ *
+ * @example
+ * ```typescript
+ * const comparison = await judgeval.testRuns.compare(runId);
+ * console.log(comparisonReport(comparison));
+ * ```
+ */
+export function comparisonReport(
+  comparison: TestRunComparison,
+  baselineUrl?: string | null,
+  caseNames?: ReadonlyMap<string, string>,
+): string {
+  const linked = baselineUrl
+    ? `[baseline run](${baselineUrl})`
+    : `baseline run \`${comparison.baseline_run_id}\``;
+  const lines = [
+    `Compared with the ${linked} over ${comparison.cases_compared} cases:`,
+    "",
+    "| Metric | This run | Baseline | Change |",
+    "|---|---|---|---|",
+  ];
+  const { value, baseline_value } = comparison.pass_rate;
+  if (value !== null && baseline_value !== null) {
+    const points = Math.round((value - baseline_value) * 100);
+    lines.push(
+      `| Pass rate | ${Math.round(value * 100)}% | ${Math.round(baseline_value * 100)}% | ${signed(String(points))} pts |`,
+    );
+  }
+  for (const metric of comparison.metrics) {
+    const change =
+      metric.delta_pct === null
+        ? signed(metricValue(metric.delta))
+        : `${signed(String(Math.round(metric.delta_pct * 100)))}%`;
+    lines.push(
+      `| ${metric.name} (${metric.rollup}) | ${metricValue(metric.value)} | ${metricValue(metric.baseline_value)} | ${change} |`,
+    );
+  }
+  for (const [heading, caseIds] of [
+    ["Newly failing", comparison.newly_failing],
+    ["Newly passing", comparison.newly_passing],
+  ] as const) {
+    if (caseIds.length > 0) {
+      const names = caseIds.map((id) => caseNames?.get(id) ?? id).join(", ");
+      lines.push("", `${heading}: ${names}`);
+    }
+  }
+  return lines.join("\n");
+}
+
 export type CaseResult = TestResults["results"][number];
 
 /** A run whose cases have all been played and scored. */

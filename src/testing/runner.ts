@@ -46,6 +46,7 @@ import {
   type StartRunOptions,
   type StartedCase,
   type TestCase,
+  comparisonReport,
 } from "./index";
 
 export const CONFIG_DIR = ".judgment";
@@ -492,13 +493,13 @@ async function runWithProgress(
   }
 }
 
-/** The names of a suite's cases by ID, fetched only when a case failed. */
+/** The names of a suite's cases by ID, fetched only when `needed`, such as when a case failed. */
 export async function caseNamesIfFailed(
   client: Judgeval,
   suiteId: string,
-  failures: number,
+  needed: number,
 ): Promise<Map<string, string>> {
-  if (!failures) return new Map();
+  if (!needed) return new Map();
   const cases = await pages(
     (offset) => client.testSuites.listCases(suiteId, { offset }),
     "cases",
@@ -518,7 +519,12 @@ export type PlayRun = (
   options: StartRunOptions,
 ) => Promise<{ run_id: string; results: CaseResult[] }>;
 
-/** Run one suite. Returns its Markdown report, its plain summary and how many cases failed. */
+/**
+ * Run one suite. Returns its Markdown report, its plain summary and how many cases failed.
+ *
+ * With `options.baseline`, the report also compares the first run with the
+ * baseline it started with.
+ */
 export async function runSuite(
   client: Judgeval,
   suiteId: string,
@@ -546,9 +552,32 @@ export async function runSuite(
     results = results.map((result) => retried.get(result.case_id) ?? result);
   }
   const failures = results.filter((result) => result.passed === false).length;
-  const caseNames = await caseNamesIfFailed(client, suiteId, failures);
+  // The retry runs only the failed cases, so the first run is the one to compare.
+  const comparison =
+    options.baseline &&
+    (await client.testRuns.get(finished.run_id)).baseline_run_id !== null
+      ? await client.testRuns.compare(finished.run_id)
+      : undefined;
+  const changed =
+    (comparison?.newly_failing.length ?? 0) +
+    (comparison?.newly_passing.length ?? 0);
+  const caseNames = await caseNamesIfFailed(
+    client,
+    suiteId,
+    failures + changed,
+  );
+  let markdown = report(name, results, caseNames, links);
+  if (comparison) {
+    const baselineUrl = client.testRuns.url(
+      suiteId,
+      comparison.baseline_run_id,
+    );
+    markdown += `\n\n${comparisonReport(comparison, baselineUrl, caseNames)}`;
+  } else if (options.baseline) {
+    markdown += "\n\nNo baseline run to compare with yet.";
+  }
   return {
-    markdown: report(name, results, caseNames, links),
+    markdown,
     text: summary(name, results, caseNames, links),
     failures,
   };
@@ -595,8 +624,11 @@ async function loadTracedRun(root: string, project: string): Promise<RunCase> {
   return runCase;
 }
 
-/** What a run records about what is being tested and what started it. */
-export function runOptions(candidate: string | undefined): StartRunOptions {
+/** What a run records about what is being tested, what started it and what to compare it with. */
+export function runOptions(
+  candidate: string | undefined,
+  baseline?: string,
+): StartRunOptions {
   const meta = ciMetadata();
   const sha = typeof meta.sha === "string" ? meta.sha : undefined;
   const inCi = ["true", "1"].includes((process.env.CI ?? "").toLowerCase());
@@ -604,6 +636,7 @@ export function runOptions(candidate: string | undefined): StartRunOptions {
     ...((candidate || sha) && { candidate: candidate || sha }),
     candidate_meta: meta,
     trigger: inCi ? "ci" : "manual",
+    ...(baseline && { baseline: { candidate_prefix: baseline } }),
   };
 }
 
@@ -611,6 +644,7 @@ export function runOptions(candidate: string | undefined): StartRunOptions {
  * Run the named suites, or every suite in `judgment.json`. Returns how many cases failed.
  *
  * `cases` and `limit` play only some of each suite's cases: see `selectCases`.
+ * `baseline` compares each run with the newest run whose candidate starts with it.
  */
 export async function runSuites(
   root: string,
@@ -620,6 +654,7 @@ export async function runSuites(
   concurrency: number,
   cases: string[] = [],
   limit?: number,
+  baseline?: string,
 ): Promise<number> {
   const { project, wanted } = wantedSuites(root, suites);
   const runCase = await loadTracedRun(root, project);
@@ -638,7 +673,7 @@ export async function runSuites(
           maxConcurrency: concurrency,
         }),
       retryFailures,
-      { ...runOptions(candidate), case_filter: picked },
+      { ...runOptions(candidate, baseline), case_filter: picked },
     );
     emit(result.markdown, result.text);
     failures += result.failures;
