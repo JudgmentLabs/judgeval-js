@@ -309,7 +309,7 @@ test("with a baseline, the report compares each metric with it, or says there is
     run_id: "r1",
     baseline_run_id: "r0",
     cases_compared: 2,
-    pass_rate: { value: 0.5, baseline_value: 1 },
+    pass_rate: { value: 0.625, baseline_value: 0.5 },
     metrics: [
       {
         name: "cost_usd",
@@ -318,7 +318,7 @@ test("with a baseline, the report compares each metric with it, or says there is
         value: 0.0123,
         baseline_value: 0.01,
         delta: 0.0023,
-        delta_pct: 0.23,
+        delta_pct: 0.125,
       },
       {
         name: "tool_calls",
@@ -385,16 +385,23 @@ test("with a baseline, the report compares each metric with it, or says there is
       "",
       "| Metric | This run | Baseline | Change |",
       "|---|---|---|---|",
-      "| Pass rate | 50% | 100% | -50 pts |",
-      "| cost_usd (sum) | 0.0123 | 0.01 | +23% |",
+      "| Pass rate | 63% | 50% | +13 pts |",
+      "| cost_usd (sum) | 0.0123 | 0.01 | +13% |",
       "| tool_calls (mean) | 2.5 | 0 | +2.5 |",
       "",
       "Newly failing: Greets back",
     ].join("\n"),
   );
-  expect(
-    none.markdown.endsWith("\n\nNo baseline run to compare with yet."),
-  ).toBe(true);
+  expect(none.markdown).toBe(
+    [
+      "### Baseline: 1/2 passed ([run](https://app/runs/r1))",
+      "- **Greets back**",
+      "  - Replied: expected eq `Replied`, got `Silent`",
+      "    - The agent said nothing",
+      "",
+      "No baseline run to compare with yet.",
+    ].join("\n"),
+  );
 });
 
 /** A client whose suites each have these [ID, name] cases, a page each. */
