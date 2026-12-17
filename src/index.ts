@@ -58,6 +58,14 @@ export { Evaluation, type EvaluationRunOptions } from "./evaluation";
 
 export { Dataset } from "./datasets";
 export {
+  DatasetUploadsUnavailableError,
+  MissingPackageError,
+  type UploadFailure,
+  type UploadResult,
+  type UploadTableOptions,
+} from "./datasets/tableUpload";
+export type { DatasetObject } from "./internal/api/client";
+export {
   Trajectory,
   type TrajectoryConfig,
   type RecordOptions,

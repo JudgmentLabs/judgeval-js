@@ -22,6 +22,9 @@ import type { DatasetSchema } from "./schema";
 /** The most a dataset object may hold; the server refuses larger uploads. */
 export const DATASET_OBJECT_MAX_BYTES = 25 * 1024 * 1024;
 
+/** How long a web link may take to download. */
+const HTTP_TIMEOUT_MS = 60_000;
+
 const TABLE_EXTENSIONS = [".csv", ".tsv", ".json", ".jsonl", ".parquet"];
 
 /** A cell whose file could not be stored; the cell is left null. */
@@ -200,7 +203,7 @@ function splitDelimited(text: string, delimiter: string): string[][] {
         i++;
       } else if (char === '"') quoted = false;
       else field += char;
-    } else if (char === '"') quoted = true;
+    } else if (char === '"' && field === "") quoted = true;
     else if (char === delimiter) {
       record.push(field);
       field = "";
@@ -212,6 +215,7 @@ function splitDelimited(text: string, delimiter: string): string[][] {
       field = "";
     } else field += char;
   }
+  if (quoted) throw new Error("A quoted field is never closed.");
   if (field !== "" || record.length > 0) {
     record.push(field);
     records.push(record);
@@ -387,7 +391,7 @@ interface S3Client {
   send(command: unknown): Promise<{
     ContentLength?: number;
     ContentType?: string;
-    Body?: { transformToByteArray(): Promise<Uint8Array> };
+    Body?: { transformToWebStream(): ReadableStream<Uint8Array> };
   }>;
 }
 
@@ -395,12 +399,37 @@ let s3:
   | Promise<{ client: S3Client; get: (bucket: string, key: string) => unknown }>
   | undefined;
 
-/** The S3 client, from your AWS credentials and region. Tests replace it. */
-export function setS3ForTesting(
-  client: S3Client,
-  get: (bucket: string, key: string) => unknown,
-): void {
-  s3 = Promise.resolve({ client, get });
+/** The S3 client from your AWS credentials and region, made once it loads. */
+function s3Client() {
+  s3 ??= optional("@aws-sdk/client-s3", () => import("@aws-sdk/client-s3"))
+    .then(({ S3Client, GetObjectCommand }) => ({
+      client: new S3Client({ followRegionRedirects: true }) as S3Client,
+      get: (Bucket: string, Key: string) =>
+        new GetObjectCommand({ Bucket, Key }),
+    }))
+    .catch((error: unknown) => {
+      s3 = undefined;
+      throw error;
+    });
+  return s3;
+}
+
+/** Reads a body, cancelling it as soon as it passes `cap` bytes. */
+async function readCapped(
+  body: ReadableStream<Uint8Array> | null | undefined,
+  cap?: number,
+): Promise<Uint8Array> {
+  if (!body) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of body) {
+    size += chunk.length;
+    if (cap !== undefined && size > cap) {
+      throw tooLarge(size);
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 /**
@@ -421,21 +450,15 @@ function withoutQuery(link: string): string {
 }
 
 async function readS3(link: string, cap?: number): Promise<Content> {
-  s3 ??= optional(
-    "@aws-sdk/client-s3",
-    () => import("@aws-sdk/client-s3"),
-  ).then(({ S3Client, GetObjectCommand }) => ({
-    client: new S3Client({ followRegionRedirects: true }) as S3Client,
-    get: (Bucket: string, Key: string) => new GetObjectCommand({ Bucket, Key }),
-  }));
-  const { client, get } = await s3;
+  const { client, get } = await s3Client();
   const [bucket, key] = s3Location(link);
   const response = await client.send(get(bucket, key));
+  const body = response.Body?.transformToWebStream();
   if (cap !== undefined && (response.ContentLength ?? 0) > cap) {
+    await body?.cancel();
     throw tooLarge(response.ContentLength ?? 0);
   }
-  const data =
-    (await response.Body?.transformToByteArray()) ?? new Uint8Array();
+  const data = await readCapped(body, cap);
   const filename = basename(key) || bucket;
   return {
     data,
@@ -445,12 +468,16 @@ async function readS3(link: string, cap?: number): Promise<Content> {
 }
 
 async function readHttp(link: string, cap?: number): Promise<Content> {
-  const response = await fetch(link, { redirect: "follow" });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const response = await fetch(link, {
+    redirect: "follow",
+    signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+  });
   const length = Number(response.headers.get("content-length") ?? 0);
-  if (cap !== undefined && length > cap) throw tooLarge(length);
-  const data = new Uint8Array(await response.arrayBuffer());
-  if (cap !== undefined && data.length > cap) throw tooLarge(data.length);
+  if (!response.ok || (cap !== undefined && length > cap)) {
+    await response.body?.cancel();
+    throw response.ok ? tooLarge(length) : new Error(`HTTP ${response.status}`);
+  }
+  const data = await readCapped(response.body, cap);
   const filename = basename(new URL(link).pathname) || "file";
   return {
     data,

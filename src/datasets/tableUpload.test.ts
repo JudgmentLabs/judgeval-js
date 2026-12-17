@@ -1,11 +1,30 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import { JudgmentApiClient } from "../internal/api/client";
 import { DatasetFactory } from "./DatasetFactory";
-import { DatasetUploadsUnavailableError, setS3ForTesting } from "./tableUpload";
+import { DatasetUploadsUnavailableError, readTable } from "./tableUpload";
+
+/** The S3 bucket, keyed by "bucket/key". */
+const s3Objects = new Map<string, Uint8Array>();
+void mock.module("@aws-sdk/client-s3", () => ({
+  GetObjectCommand: class {
+    constructor(readonly input: { Bucket: string; Key: string }) {}
+  },
+  S3Client: class {
+    send({ input }: { input: { Bucket: string; Key: string } }) {
+      const body = s3Objects.get(`${input.Bucket}/${input.Key}`);
+      if (!body) return Promise.reject(new Error("AccessDenied"));
+      return Promise.resolve({
+        ContentLength: body.length,
+        ContentType: "binary/octet-stream",
+        Body: { transformToWebStream: () => new Response(body).body },
+      });
+    }
+  },
+}));
 
 /** The dataset and dataset object routes, and the storage bucket, in memory. */
 class FakeJudgment {
@@ -203,7 +222,7 @@ test("CSV file links are copied once and failures leave empty cells", async () =
 
 test("a Parquet table in S3 stores its inline column and its s3 links", async () => {
   const trajectory = JSON.stringify({ steps: [{ role: "user" }] });
-  const objects = new Map<string, Uint8Array>([
+  for (const [key, body] of [
     [
       "bench/corpus.parquet",
       new Uint8Array(
@@ -224,21 +243,9 @@ test("a Parquet table in S3 stores its inline column and its s3 links", async ()
     ],
     ["bench/shots/t1#v2.png", new TextEncoder().encode("shot-1")],
     ["bench/shots/t1", new TextEncoder().encode("wrong object")],
-  ]);
-  setS3ForTesting(
-    {
-      send: (command) => {
-        const body = objects.get(command as string);
-        if (!body) return Promise.reject(new Error("AccessDenied"));
-        return Promise.resolve({
-          ContentLength: body.length,
-          ContentType: "binary/octet-stream",
-          Body: { transformToByteArray: () => Promise.resolve(body) },
-        });
-      },
-    },
-    (bucket, key) => `${bucket}/${key}`,
-  );
+  ] as const) {
+    s3Objects.set(key, body);
+  }
 
   const result = await factory().uploadTable(
     "s3://bench/corpus.parquet",
@@ -308,4 +315,20 @@ test("refused uploads stop before the dataset is created", async () => {
     }),
   ).rejects.toBeInstanceOf(DatasetUploadsUnavailableError);
   expect(api.datasets.size).toBe(0);
+});
+
+test("quotes inside an unquoted cell are kept as text", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(
+    join(dir, "cases.tsv"),
+    'id\ttrajectory\tquestion\n1\t{"a": "hello"}\tWhat is a 6" pipe?\n',
+  );
+  writeFileSync(join(dir, "open.csv"), 'id,question\n1,"never closed\n');
+
+  expect(await readTable(join(dir, "cases.tsv"))).toEqual([
+    { id: 1, trajectory: { a: "hello" }, question: 'What is a 6" pipe?' },
+  ]);
+  await expect(readTable(join(dir, "open.csv"))).rejects.toThrow(
+    "A quoted field is never closed.",
+  );
 });
