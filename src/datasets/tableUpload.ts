@@ -570,14 +570,6 @@ export async function uploadTable(
       throw new Error(`${source} has no column '${column}'.`);
     }
   }
-  const reserved = ["example_id", "created_at"].find((c) =>
-    columns.includes(c),
-  );
-  if (reserved) {
-    throw new Error(
-      `${source} has a column '${reserved}', which Judgment sets on every example; rename it.`,
-    );
-  }
   const both = fileColumns.find((column) => inlineFileColumns.includes(column));
   if (both) {
     throw new Error(
