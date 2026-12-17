@@ -352,4 +352,5 @@ test("columns named like row metadata survive readback without replacing it", as
     created_at,
   });
   expect(Example.create({ name: "made here" }).toJSON().name).toBe("made here");
+  expect(Example.create({ name: 42 }).toJSON().name).toBeNull();
 });
