@@ -2,8 +2,9 @@ import { Example } from "../data/Example";
 
 /**
  * A dataset column type: a JSON Schema primitive or a Judgment pointer type,
- * whose stored value is an id rather than literal data: `"trace"` (a trace id)
- * or `"file"` (the id {@link DatasetFactory.uploadFile} returns).
+ * whose stored value is an id rather than literal data: `"trace"` (a trace id),
+ * `"file"` (the id {@link DatasetFactory.uploadFile} returns) or
+ * `"dataset_rows"` (a list of example ids of the dataset `dataset_id` names).
  */
 export type DatasetColumnType =
   | "string"
@@ -13,13 +14,16 @@ export type DatasetColumnType =
   | "array"
   | "object"
   | "trace"
-  | "file";
+  | "file"
+  | "dataset_rows";
 
 /** A single dataset column declaration. */
 export interface DatasetSchemaProperty {
   type: DatasetColumnType;
   /** Also accept null. */
   nullable?: boolean;
+  /** For a `"dataset_rows"` column, the dataset in the same project its rows come from. */
+  dataset_id?: string;
 }
 
 /**

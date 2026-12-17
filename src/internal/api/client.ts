@@ -404,7 +404,7 @@ export async function ok<T>(
   const { data, error, response } = await request;
   if (!response.ok) {
     const body = typeof error === "string" ? error : JSON.stringify(error);
-    throw new Error(`HTTP ${response.status}: ${body}`);
+    throw new HttpError(response.status, body);
   }
   return data as T;
 }

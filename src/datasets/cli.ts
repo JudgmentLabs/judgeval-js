@@ -17,6 +17,9 @@ Judgment never reads your buckets, and the dataset keeps no link to them.
   -p, --project NAME           Project name; defaults to the one .judgment/judgment.json names
   -f, --file-column COLUMN     A column of s3://, https:// or local file links to copy into Judgment; repeat for each
   --inline-file-column COLUMN  A column whose content, such as a JSON trajectory, is stored as one file per cell; repeat for each
+  --rows-column COL=DATASET:KEY
+                               Store column COL as links to rows of dataset DATASET in this project,
+                               matching each key in COL to the row whose KEY column holds it; repeat for each
   --name-column COLUMN         A column whose value names each row's inline files, such as sample_id for <sample_id>.json
   --no-source-columns          Do not keep each file column's original link in a <column>_source column
   --overwrite                  Replace a dataset of the same name
@@ -37,6 +40,7 @@ export async function datasetCli(argv: string[]): Promise<number> {
       project: { type: "string", short: "p" },
       "file-column": { type: "string", short: "f", multiple: true },
       "inline-file-column": { type: "string", multiple: true },
+      "rows-column": { type: "string", multiple: true },
       "name-column": { type: "string" },
       "no-source-columns": { type: "boolean" },
       overwrite: { type: "boolean" },
@@ -55,6 +59,17 @@ export async function datasetCli(argv: string[]): Promise<number> {
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     throw new DatasetUsageError("--concurrency must be a positive integer.");
   }
+  const rowColumns = Object.fromEntries(
+    (values["rows-column"] ?? []).map((spec) => {
+      const match = /^([^=]+)=(.+):([^:]+)$/.exec(spec);
+      if (!match) {
+        throw new DatasetUsageError(
+          `--rows-column takes COL=DATASET:KEY; got '${spec}'.`,
+        );
+      }
+      return [match[1], { dataset: match[2], keyColumn: match[3] }];
+    }),
+  );
   const projectName = values.project ?? loadConfig(process.cwd()).project;
   const client = await Judgeval.create({ projectName }).catch(
     (error: unknown) => {
@@ -69,6 +84,7 @@ export async function datasetCli(argv: string[]): Promise<number> {
     .uploadTable(source, values.name, {
       fileColumns: values["file-column"],
       inlineFileColumns: values["inline-file-column"],
+      rowColumns,
       nameColumn: values["name-column"],
       sourceColumns: !values["no-source-columns"],
       overwrite: values.overwrite,

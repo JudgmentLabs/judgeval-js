@@ -54,6 +54,14 @@ export interface UploadTableOptions {
   fileColumns?: string[];
   /** Columns whose content, such as a JSON trajectory, is stored as one file per cell. */
   inlineFileColumns?: string[];
+  /**
+   * Columns whose cells name rows of another dataset in the project, keyed
+   * by column: `{ gold: { dataset: "corpus", keyColumn: "sample_id" } }`.
+   * A cell holds one key or a list of keys, and each key must match exactly
+   * one row of that dataset by `keyColumn`. The cell is stored as the
+   * matching rows' ids.
+   */
+  rowColumns?: Record<string, { dataset: string; keyColumn: string }>;
   /** A column whose value names each row's inline files, such as `sample_id`. */
   nameColumn?: string;
   /** Keep each file column's original link in a `<column>_source` column. Defaults to true. */
@@ -580,10 +588,90 @@ function columnSchema(values: unknown[]): Record<string, unknown> {
 
 const isEmpty = (value: unknown) => value === null || value === "";
 
+/**
+ * Replace a column's keys with the ids of the rows of `dataset` whose
+ * `keyColumn` holds them, and return the column's schema. A cell may hold
+ * one key or a list of keys; an empty cell becomes null.
+ */
+async function rowReferences(
+  client: JudgmentApiClient,
+  projectId: string,
+  rows: Row[],
+  column: string,
+  dataset: string,
+  keyColumn: string,
+): Promise<Record<string, unknown>> {
+  const rowIds = new Map<string, string[]>();
+  let datasetId = "";
+  let cursor: { created_at: string; example_id: string } | null = null;
+  do {
+    const page: Awaited<
+      ReturnType<
+        JudgmentApiClient["getV1projectsDatasetsByDatasetIdentifierPage"]
+      >
+    > = await client
+      .getV1projectsDatasetsByDatasetIdentifierPage(
+        projectId,
+        dataset,
+        undefined,
+        100,
+        cursor?.created_at,
+        cursor?.example_id,
+      )
+      .catch((error: unknown) => {
+        if (error instanceof HttpError && error.status === 404) {
+          throw new Error(`Dataset '${dataset}' was not found.`);
+        }
+        throw error;
+      });
+    datasetId = page.dataset.dataset_id;
+    for (const { example } of page.entries) {
+      const key = example.data[keyColumn];
+      if (isEmpty(key ?? null)) continue;
+      const ids = rowIds.get(String(key)) ?? [];
+      ids.push(example.example_id);
+      rowIds.set(String(key), ids);
+    }
+    cursor = page.metadata.hasMore ? page.metadata.nextCursor : null;
+  } while (cursor);
+
+  let nullable = false;
+  for (const row of rows) {
+    const cell = row[column];
+    if (isEmpty(cell)) {
+      row[column] = null;
+      nullable = true;
+      continue;
+    }
+    // A CSV column that mixes single keys and JSON lists stays text, so a
+    // list is read from each cell on its own, unless the text is itself a key.
+    const parsed =
+      typeof cell === "string" && !rowIds.has(cell) && isJsonContainer(cell)
+        ? (JSON.parse(cell) as unknown)
+        : undefined;
+    const keys = Array.isArray(parsed) ? parsed : cell;
+    row[column] = (Array.isArray(keys) ? keys : [keys]).map((key) => {
+      const matches = rowIds.get(String(key)) ?? [];
+      if (matches.length !== 1) {
+        const problem = matches.length ? `${matches.length} rows` : "no row";
+        throw new Error(
+          `'${String(key)}' in column '${column}' names ${problem} of dataset '${dataset}' by ${keyColumn}.`,
+        );
+      }
+      return matches[0];
+    });
+  }
+  return nullable
+    ? { type: "dataset_rows", dataset_id: datasetId, nullable: true }
+    : { type: "dataset_rows", dataset_id: datasetId };
+}
+
 /** Create a dataset from a table, storing the files its columns name. */
 export async function uploadTable(
   factory: {
-    list(): Promise<{ name: string; test_config_count?: number }[] | null>;
+    list(): Promise<
+      { dataset_id: string; name: string; test_config_count?: number }[] | null
+    >;
     create(
       name: string,
       options: {
@@ -603,6 +691,7 @@ export async function uploadTable(
   const {
     fileColumns = [],
     inlineFileColumns = [],
+    rowColumns: rowColumnOptions = {},
     nameColumn,
     sourceColumns = true,
     overwrite = false,
@@ -617,11 +706,13 @@ export async function uploadTable(
       throw new Error(`${option} must be a positive integer.`);
     }
   }
+  const rowColumns = new Map(Object.entries(rowColumnOptions));
   const rows = await readTable(source);
   const columns = Object.keys(rows[0]);
   for (const column of [
     ...fileColumns,
     ...inlineFileColumns,
+    ...rowColumns.keys(),
     ...(nameColumn ? [nameColumn] : []),
   ]) {
     if (!columns.includes(column)) {
@@ -633,6 +724,12 @@ export async function uploadTable(
     throw new Error(
       `'${both}' cannot be both a file and an inline file column.`,
     );
+  }
+  const fileAndRows = [...fileColumns, ...inlineFileColumns].find((column) =>
+    rowColumns.has(column),
+  );
+  if (fileAndRows) {
+    throw new Error(`'${fileAndRows}' cannot be both a file and a row column.`);
   }
   const sourceNames = new Map(
     sourceColumns ? fileColumns.map((c) => [c, `${c}_source`]) : [],
@@ -654,6 +751,24 @@ export async function uploadTable(
   if (existing?.test_config_count) {
     throw new Error(
       `Dataset '${name}' is used by ${existing.test_config_count} test config(s), so it cannot be replaced. Upload under another name.`,
+    );
+  }
+
+  // Resolve row references before storing any file, so a bad key fails fast.
+  const rowSchemas = new Map<string, Record<string, unknown>>();
+  for (const [column, { dataset, keyColumn }] of rowColumns) {
+    rowSchemas.set(
+      column,
+      await rowReferences(client, projectId, rows, column, dataset, keyColumn),
+    );
+  }
+
+  const replaced = [...rowSchemas].find(
+    ([, schema]) => schema.dataset_id === existing?.dataset_id,
+  );
+  if (replaced) {
+    throw new Error(
+      `Column '${replaced[0]}' links to rows of '${name}', the dataset this upload replaces.`,
     );
   }
 
@@ -770,6 +885,8 @@ export async function uploadTable(
   const properties = Object.fromEntries(
     ordered.map((column) => {
       const values = rows.map((row) => row[column]);
+      const rowSchema = rowSchemas.get(column);
+      if (rowSchema) return [column, rowSchema];
       if (!fileSet.has(column)) return [column, columnSchema(values)];
       return [
         column,
