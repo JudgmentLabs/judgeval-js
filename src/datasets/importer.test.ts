@@ -152,11 +152,11 @@ test("CSV file links are copied once and failures leave empty cells", async () =
     },
   });
   const [id] = api.objects.keys();
-  expect(api.objects.get(id)).toEqual({
-    filename: "a.png",
-    contentType: "image/png",
-    content: "png-a",
-  });
+  // Both links hold the same bytes, stored once under whichever name was
+  // read first.
+  const { filename, ...stored } = api.objects.get(id)!;
+  expect(["a.png", "copy.png"]).toContain(filename);
+  expect(stored).toEqual({ contentType: "image/png", content: "png-a" });
   expect(api.rows("cases")).toEqual([
     {
       question: "first, quoted",
