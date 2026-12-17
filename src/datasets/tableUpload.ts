@@ -12,7 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
-import { basename, dirname, extname, resolve } from "node:path";
+import { basename, dirname, extname, posix, resolve } from "node:path";
 import { Example } from "../data/Example";
 import type { JudgmentApiClient } from "../internal/api/client";
 import { pLimit } from "../utils/p-limit";
@@ -194,6 +194,12 @@ function splitDelimited(text: string, delimiter: string): string[][] {
 
 function parseDelimited(text: string, delimiter: string): Row[] {
   const [header = [], ...records] = splitDelimited(text, delimiter);
+  const repeated = header.find(
+    (name, index) => name !== "" && header.indexOf(name) !== index,
+  );
+  if (repeated !== undefined) {
+    throw new Error(`The header names column '${repeated}' more than once.`);
+  }
   // A column with no name, such as the index pandas writes, is dropped.
   const columns = header
     .map((name, index) => ({ name, index }))
@@ -408,16 +414,43 @@ async function readHttp(link: string, cap?: number): Promise<Content> {
   };
 }
 
-async function readLink(link: string, baseDir: string): Promise<Content> {
-  if (link.startsWith("s3://")) return readS3(link, DATASET_OBJECT_MAX_BYTES);
-  if (/^https?:\/\//.test(link))
-    return readHttp(link, DATASET_OBJECT_MAX_BYTES);
-  const path = resolve(baseDir, link);
-  const { size } = await stat(path);
+/**
+ * Where a link in the table at `source` points. A relative link resolves
+ * against the table's own location, so a remote table never reads files on
+ * this machine.
+ */
+function resolveLink(link: string, source: string): string {
+  if (/^(s3|https?):\/\//.test(link)) return link;
+  if (link.includes("://")) {
+    throw new Error("Links must be s3://, https:// or a path");
+  }
+  if (/^https?:\/\//.test(source)) return new URL(link, source).href;
+  if (source.startsWith("s3://")) {
+    const url = new URL(source);
+    const key = posix.normalize(
+      posix.join(posix.dirname(url.pathname.slice(1)), link),
+    );
+    if (key.startsWith("..") || link.startsWith("/")) {
+      throw new Error("A path in an S3 table must stay inside its bucket");
+    }
+    return `s3://${url.hostname}/${key}`;
+  }
+  return resolve(dirname(resolve(source)), link);
+}
+
+async function readLink(link: string, source: string): Promise<Content> {
+  const resolved = resolveLink(link, source);
+  if (resolved.startsWith("s3://")) {
+    return readS3(resolved, DATASET_OBJECT_MAX_BYTES);
+  }
+  if (/^https?:\/\//.test(resolved)) {
+    return readHttp(resolved, DATASET_OBJECT_MAX_BYTES);
+  }
+  const { size } = await stat(resolved);
   if (size > DATASET_OBJECT_MAX_BYTES) throw tooLarge(size);
-  const filename = basename(path);
+  const filename = basename(resolved);
   return {
-    data: await readFile(path),
+    data: await readFile(resolved),
     filename,
     contentType: contentType(filename),
   };
@@ -506,6 +539,14 @@ export async function uploadTable(
       throw new Error(`${source} has no column '${column}'.`);
     }
   }
+  const reserved = ["example_id", "created_at"].find((c) =>
+    columns.includes(c),
+  );
+  if (reserved) {
+    throw new Error(
+      `${source} has a column '${reserved}', which Judgment sets on every example; rename it.`,
+    );
+  }
   const both = fileColumns.find((column) => inlineFileColumns.includes(column));
   if (both) {
     throw new Error(
@@ -530,9 +571,6 @@ export async function uploadTable(
     );
   }
 
-  const baseDir = source.includes("://")
-    ? process.cwd()
-    : dirname(resolve(source));
   const labels = rows.map((row, index) =>
     nameColumn && row[nameColumn] !== null
       ? String(row[nameColumn])
@@ -553,7 +591,7 @@ export async function uploadTable(
         continue;
       }
       const key = `link:${String(link)}`;
-      if (!jobs.has(key)) jobs.set(key, () => readLink(String(link), baseDir));
+      if (!jobs.has(key)) jobs.set(key, () => readLink(String(link), source));
       cells.push({ index, column, key });
     }
     for (const column of inlineFileColumns) {

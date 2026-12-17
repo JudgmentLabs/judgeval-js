@@ -194,13 +194,15 @@ test("a Parquet table in S3 stores its inline column and its s3 links", async ()
             { name: "trajectory", data: [trajectory, '{"steps": []}'] },
             {
               name: "screenshot",
-              data: ["s3://media/shots/t1.png", "s3://media/shots/t2.png"],
+              // Relative to the table's own S3 folder; a remote table can
+              // never name a file on this machine.
+              data: ["shots/t1.png", "/etc/passwd"],
             },
           ],
         }),
       ),
     ],
-    ["media/shots/t1.png", new TextEncoder().encode("shot-1")],
+    ["bench/shots/t1.png", new TextEncoder().encode("shot-1")],
   ]);
   setS3ForTesting(
     {
@@ -232,8 +234,8 @@ test("a Parquet table in S3 stores its inline column and its s3 links", async ()
     {
       row: 2,
       column: "screenshot",
-      source: "s3://media/shots/t2.png",
-      error: "AccessDenied",
+      source: "/etc/passwd",
+      error: "A path in an S3 table must stay inside its bucket",
     },
   ]);
   expect(api.datasets.get("corpus")!.schema).toEqual({
