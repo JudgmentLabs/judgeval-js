@@ -138,6 +138,7 @@ test("CSV file links are copied once and failures leave empty cells", async () =
   });
 
   expect(result!.rows).toBe(5);
+  expect(result!.dataset.length).toBe(5);
   expect(result!.files).toBe(1);
   expect(
     result!.failures.map(({ row, column, source }) => ({
@@ -200,13 +201,14 @@ test("a Parquet table in S3 stores its inline column and its s3 links", async ()
               name: "screenshot",
               // Relative to the table's own S3 folder; a remote table can
               // never name a file on this machine.
-              data: ["shots/t1.png", "/etc/passwd"],
+              data: ["shots/t1#v2.png", "/etc/passwd"],
             },
           ],
         }),
       ),
     ],
-    ["bench/shots/t1.png", new TextEncoder().encode("shot-1")],
+    ["bench/shots/t1#v2.png", new TextEncoder().encode("shot-1")],
+    ["bench/shots/t1", new TextEncoder().encode("wrong object")],
   ]);
   setS3ForTesting(
     {
@@ -258,7 +260,7 @@ test("a Parquet table in S3 stores its inline column and its s3 links", async ()
     content: trajectory,
   });
   expect(api.objects.get(first.screenshot as string)).toEqual({
-    filename: "t1.png",
+    filename: "t1#v2.png",
     contentType: "image/png",
     content: "shot-1",
   });

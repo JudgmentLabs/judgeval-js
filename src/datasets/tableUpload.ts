@@ -142,7 +142,11 @@ async function sourceBytes(source: string): Promise<Uint8Array> {
  * array, otherwise strings. A row missing a column gets null there.
  */
 export async function readTable(source: string): Promise<Row[]> {
-  const path = source.includes("://") ? new URL(source).pathname : source;
+  const path = source.startsWith("s3://")
+    ? s3Location(source)[1]
+    : source.includes("://")
+      ? new URL(source).pathname
+      : source;
   const extension = extname(path).toLowerCase();
   if (!TABLE_EXTENSIONS.includes(extension)) {
     throw new Error(
@@ -399,6 +403,23 @@ export function setS3ForTesting(
   s3 = Promise.resolve({ client, get });
 }
 
+/**
+ * The bucket and key of an s3:// link. S3 keys are not URL-encoded, so `#`,
+ * `?` and `%` are part of the key, not URL syntax.
+ */
+function s3Location(link: string): [string, string] {
+  const rest = link.slice("s3://".length);
+  const slash = rest.indexOf("/");
+  return slash === -1
+    ? [rest, ""]
+    : [rest.slice(0, slash), rest.slice(slash + 1)];
+}
+
+/** A web link without its query and fragment, so a presigned URL's signature is not kept. */
+function withoutQuery(link: string): string {
+  return /^https?:\/\//.test(link) ? link.split("#")[0].split("?")[0] : link;
+}
+
 async function readS3(link: string, cap?: number): Promise<Content> {
   s3 ??= optional(
     "@aws-sdk/client-s3",
@@ -408,15 +429,14 @@ async function readS3(link: string, cap?: number): Promise<Content> {
     get: (Bucket: string, Key: string) => new GetObjectCommand({ Bucket, Key }),
   }));
   const { client, get } = await s3;
-  const url = new URL(link);
-  const key = decodeURIComponent(url.pathname.slice(1));
-  const response = await client.send(get(url.hostname, key));
+  const [bucket, key] = s3Location(link);
+  const response = await client.send(get(bucket, key));
   if (cap !== undefined && (response.ContentLength ?? 0) > cap) {
     throw tooLarge(response.ContentLength ?? 0);
   }
   const data =
     (await response.Body?.transformToByteArray()) ?? new Uint8Array();
-  const filename = basename(key) || url.hostname;
+  const filename = basename(key) || bucket;
   return {
     data,
     filename,
@@ -457,14 +477,12 @@ function resolveLink(link: string, source: string): string {
     return resolved;
   }
   if (source.startsWith("s3://")) {
-    const url = new URL(source);
-    const key = posix.normalize(
-      posix.join(posix.dirname(url.pathname.slice(1)), link),
-    );
+    const [bucket, tableKey] = s3Location(source);
+    const key = posix.normalize(posix.join(posix.dirname(tableKey), link));
     if (key.startsWith("..") || link.startsWith("/")) {
       throw new Error("A path in an S3 table must stay inside its bucket");
     }
-    return `s3://${url.hostname}/${key}`;
+    return `s3://${bucket}/${key}`;
   }
   return resolve(dirname(resolve(source)), link);
 }
@@ -541,7 +559,12 @@ export async function uploadTable(
     list(): Promise<{ name: string; test_config_count?: number }[] | null>;
     create(
       name: string,
-      options: { schema: DatasetSchema; overwrite: boolean },
+      options: {
+        schema: DatasetSchema;
+        overwrite: boolean;
+        examples: Example[];
+        batchSize: number;
+      },
     ): Promise<Dataset | null>;
   },
   client: JudgmentApiClient,
@@ -559,6 +582,14 @@ export async function uploadTable(
     concurrency = 8,
     batchSize = 100,
   } = options;
+  for (const [option, value] of [
+    ["batchSize", batchSize],
+    ["concurrency", concurrency],
+  ] as const) {
+    if (!Number.isSafeInteger(value) || value < 1) {
+      throw new Error(`${option} must be a positive integer.`);
+    }
+  }
   const rows = await readTable(source);
   const columns = Object.keys(rows[0]);
   for (const column of [
@@ -613,7 +644,9 @@ export async function uploadTable(
     for (const column of fileColumns) {
       const link = row[column];
       const sourceName = sourceNames.get(column);
-      if (sourceName) row[sourceName] = isEmpty(link) ? null : link;
+      if (sourceName) {
+        row[sourceName] = isEmpty(link) ? null : withoutQuery(String(link));
+      }
       if (isEmpty(link)) {
         row[column] = null;
         continue;
@@ -723,13 +756,11 @@ export async function uploadTable(
   const dataset = await factory.create(name, {
     schema: { type: "object", properties } as unknown as DatasetSchema,
     overwrite,
-  });
-  if (!dataset) throw new Error("The project was not found.");
-  await dataset.addExamples(
-    rows.map((row) =>
+    examples: rows.map((row) =>
       Example.create(Object.fromEntries(ordered.map((c) => [c, row[c]]))),
     ),
     batchSize,
-  );
+  });
+  if (!dataset) throw new Error("The project was not found.");
   return { dataset, rows: rows.length, files, failures };
 }
