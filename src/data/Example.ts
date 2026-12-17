@@ -85,6 +85,23 @@ export class Example {
     );
   }
 
+  /**
+   * Rebuild an example from a stored dataset row, whose columns arrive
+   * apart from the server metadata. Unlike `from`, every column stays a
+   * property, even one named `name` or `example_id`.
+   *
+   * @internal
+   */
+  static fromDatasetRow(row: {
+    example_id: string;
+    created_at?: string | null;
+    data?: Record<string, unknown> | null;
+  }): Example {
+    return new Example(row.example_id, row.created_at ?? "", null, {
+      ...(row.data ?? {}),
+    });
+  }
+
   /** Get a property by key. */
   get(key: string): unknown {
     return this._properties[key];

@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { DatasetObject, JudgmentApiClient } from "../internal/api/client";
 import type { PullAllOfflineDatasetsResponse } from "../internal/api/models";
-import { Example, type ExampleDict } from "../data/Example";
+import { Example } from "../data/Example";
 import { Logger } from "../utils/logger";
 import { Dataset } from "./Dataset";
 import {
@@ -61,17 +61,10 @@ export class DatasetFactory {
       );
 
     const datasetKind = response.dataset_kind ?? "example";
-    // Offline datasets nest the user fields under `data` and carry server
-    // metadata (organization_id, project_id, user_id) at the top level. Unwrap
-    // `data` so user properties (input, etc.) become the Example's properties —
-    // otherwise `example.get("input")` is undefined and the metadata / the
-    // nested `data` object leak into properties.
+    // Dataset rows nest their columns under `data`, apart from the server
+    // metadata (example_id, organization_id, ...) at the top level.
     const examples = (response.examples ?? []).map((e) =>
-      Example.from({
-        ...(e.data ?? {}),
-        example_id: e.example_id,
-        created_at: e.created_at ?? "",
-      } as ExampleDict),
+      Example.fromDatasetRow(e),
     );
 
     return new Dataset({

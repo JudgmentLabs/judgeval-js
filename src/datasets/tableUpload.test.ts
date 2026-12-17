@@ -79,6 +79,13 @@ class FakeJudgment {
       this.datasets.set(body.name, { schema: body.schema, examples: [] });
       return Response.json({ dataset_id: body.name });
     }
+    const dataset = /datasets\/([^/]+)$/.exec(path);
+    if (dataset && request.method === "GET") {
+      return Response.json({
+        name: dataset[1],
+        examples: this.datasets.get(decodeURIComponent(dataset[1]))!.examples,
+      });
+    }
     const examples = /datasets\/(.+)\/examples$/.exec(path);
     if (examples) {
       this.datasets
@@ -139,6 +146,14 @@ test("CSV file links are copied once and failures leave empty cells", async () =
 
   expect(result!.rows).toBe(5);
   expect(result!.dataset.length).toBe(5);
+  const fetched = await factory().get("cases");
+  expect(fetched!.examples.map((example) => example.get("name"))).toEqual([
+    "first, quoted",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+  ]);
   expect(result!.files).toBe(1);
   expect(
     result!.failures.map(({ row, column, source }) => ({
