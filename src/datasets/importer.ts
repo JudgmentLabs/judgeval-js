@@ -1,0 +1,657 @@
+/**
+ * Import a CSV, TSV, JSON, JSONL or Parquet table as a dataset.
+ *
+ * Columns named as file columns hold links (`s3://`, `https://` or a local
+ * path); each linked file is read here, with the caller's own credentials,
+ * and copied into Judgment's storage, and its cell becomes the stored
+ * object's id. Columns named as inline file columns hold the content itself,
+ * such as a JSON trajectory, which is stored as one file per cell so rows
+ * stay small. Judgment never reads the caller's buckets, and the dataset
+ * keeps no link to them.
+ */
+
+import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import { basename, dirname, extname, resolve } from "node:path";
+import { Example } from "../data/Example";
+import type { JudgmentApiClient } from "../internal/api/client";
+import { pLimit } from "../utils/p-limit";
+import type { Dataset } from "./Dataset";
+import type { DatasetSchema } from "./schema";
+
+/** The most a dataset object may hold; the server refuses larger uploads. */
+export const DATASET_OBJECT_MAX_BYTES = 25 * 1024 * 1024;
+
+const TABLE_EXTENSIONS = [".csv", ".tsv", ".json", ".jsonl", ".parquet"];
+
+/** A cell whose file could not be stored; the cell is left null. */
+export interface ImportFailure {
+  /** 1-based row number in the source table. */
+  row: number;
+  column: string;
+  /** The link, or "inline value". */
+  source: string;
+  error: string;
+}
+
+/** What {@link DatasetFactory.importTable} did. */
+export interface ImportResult {
+  dataset: Dataset;
+  rows: number;
+  /** Distinct files stored; identical bytes are stored once. */
+  files: number;
+  failures: ImportFailure[];
+}
+
+export interface ImportTableOptions {
+  /**
+   * Columns whose cells link to files: `s3://` (read with your AWS
+   * credentials), `https://`, or a path relative to the table.
+   */
+  fileColumns?: string[];
+  /** Columns whose content, such as a JSON trajectory, is stored as one file per cell. */
+  inlineFileColumns?: string[];
+  /** A column whose value names each row's inline files, such as `sample_id`. */
+  nameColumn?: string;
+  /** Keep each file column's original link in a `<column>_source` column. Defaults to true. */
+  sourceColumns?: boolean;
+  /** Replace a dataset of the same name. */
+  overwrite?: boolean;
+  /** How many files to read and store at a time. Defaults to 8. */
+  concurrency?: number;
+  /** Examples per insert request. Defaults to 100. */
+  batchSize?: number;
+}
+
+interface Content {
+  data: Uint8Array;
+  filename: string;
+  contentType: string;
+}
+
+type Row = Record<string, unknown>;
+
+/** Store bytes as a dataset object through a signed upload URL. */
+export async function uploadDatasetObject(
+  client: JudgmentApiClient,
+  projectId: string,
+  content: Content,
+) {
+  const { data, filename, contentType } = content;
+  if (data.length === 0) throw new Error(`${filename} is empty`);
+  if (data.length > DATASET_OBJECT_MAX_BYTES) {
+    throw new Error(`${filename} is larger than 25 MiB`);
+  }
+  const upload = await client.postV1projectsDatasetObjectsUploads(projectId, {
+    content_type: contentType,
+    size_bytes: data.length,
+  });
+  // The signed URL carries its own authorization, and binds this exact
+  // Content-Type and length.
+  const put = await fetch(upload.upload_url, {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body: data,
+  });
+  if (!put.ok) {
+    throw new Error(`Storage refused ${filename}: HTTP ${put.status}`);
+  }
+  const { object } = await client.postV1projectsDatasetObjectsUploadsComplete(
+    projectId,
+    upload.upload_id,
+    { filename },
+  );
+  return object;
+}
+
+// Reading the source table ------------------------------------------------
+
+async function sourceBytes(source: string): Promise<Uint8Array> {
+  if (source.startsWith("s3://")) return (await readS3(source)).data;
+  if (/^https?:\/\//.test(source)) return (await readHttp(source)).data;
+  return readFile(source);
+}
+
+/**
+ * Read a table into rows, as the web importer does. CSV and TSV cells are
+ * text, so each column is typed as a whole: numbers or booleans when every
+ * filled cell reads as one, JSON when every filled cell is a JSON object or
+ * array, otherwise strings. A row missing a column gets null there.
+ */
+export async function readTable(source: string): Promise<Row[]> {
+  const path = source.includes("://") ? new URL(source).pathname : source;
+  const extension = extname(path).toLowerCase();
+  if (!TABLE_EXTENSIONS.includes(extension)) {
+    throw new Error(
+      `Cannot read ${source}: give a ${TABLE_EXTENSIONS.join(", ")} file.`,
+    );
+  }
+  const data = await sourceBytes(source);
+  const text = () => new TextDecoder().decode(data).replace(/^\uFEFF/, "");
+  let rows: unknown[];
+  if (extension === ".parquet") rows = await parseParquet(data);
+  else if (extension === ".csv") rows = parseDelimited(text(), ",");
+  else if (extension === ".tsv") rows = parseDelimited(text(), "\t");
+  else if (extension === ".jsonl") {
+    rows = text()
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line) as unknown);
+  } else {
+    const parsed = JSON.parse(text()) as unknown;
+    if (!Array.isArray(parsed)) {
+      throw new Error("A JSON file must hold an array of objects.");
+    }
+    rows = parsed;
+  }
+  if (rows.length === 0) throw new Error(`${source} has no rows.`);
+  rows.forEach((row, index) => {
+    if (!isRecord(row)) throw new Error(`Row ${index + 1} is not an object.`);
+  });
+  const records = rows as Row[];
+  const columns = [...new Set(records.flatMap((row) => Object.keys(row)))];
+  return records.map((row) =>
+    Object.fromEntries(columns.map((name) => [name, row[name] ?? null])),
+  );
+}
+
+function isRecord(value: unknown): value is Row {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Splits RFC 4180 text into records of fields, honoring quotes. */
+function splitDelimited(text: string, delimiter: string): string[][] {
+  const records: string[][] = [];
+  let record: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (char === '"') quoted = false;
+      else field += char;
+    } else if (char === '"') quoted = true;
+    else if (char === delimiter) {
+      record.push(field);
+      field = "";
+    } else if (char === "\n" || char === "\r") {
+      if (char === "\r" && text[i + 1] === "\n") i++;
+      record.push(field);
+      records.push(record);
+      record = [];
+      field = "";
+    } else field += char;
+  }
+  if (field !== "" || record.length > 0) {
+    record.push(field);
+    records.push(record);
+  }
+  return records.filter((r) => r.some((cell) => cell !== ""));
+}
+
+function parseDelimited(text: string, delimiter: string): Row[] {
+  const [header = [], ...records] = splitDelimited(text, delimiter);
+  // A column with no name, such as the index pandas writes, is dropped.
+  const columns = header
+    .map((name, index) => ({ name, index }))
+    .filter(({ name }) => name !== "");
+  records.forEach((record, index) => {
+    if (record.length !== header.length) {
+      throw new Error(
+        `Row ${index + 1} has ${record.length} fields; the header has ${header.length}.`,
+      );
+    }
+  });
+  const converters = columns.map(({ name, index }) => ({
+    name,
+    index,
+    convert: cellConverter(records.map((record) => record[index])),
+  }));
+  return records.map((record) =>
+    Object.fromEntries(
+      converters.map(({ name, index, convert }) => [
+        name,
+        convert(record[index]),
+      ]),
+    ),
+  );
+}
+
+function cellConverter(cells: string[]): (cell: string) => unknown {
+  const filled = cells.filter((cell) => cell !== "");
+  if (filled.length === 0) return (cell) => cell;
+  const typed = (convert: (cell: string) => unknown) => (cell: string) =>
+    cell === "" ? null : convert(cell);
+  if (
+    filled.every(
+      (cell) => Number.isFinite(Number(cell)) && String(Number(cell)) === cell,
+    )
+  ) {
+    return typed(Number);
+  }
+  if (filled.every((cell) => cell === "true" || cell === "false")) {
+    return typed((cell) => cell === "true");
+  }
+  if (filled.every(isJsonContainer)) {
+    return typed((cell) => JSON.parse(cell) as unknown);
+  }
+  return (cell) => cell;
+}
+
+function isJsonContainer(cell: string): boolean {
+  if (!/^\s*[[{]/.test(cell)) return false;
+  try {
+    JSON.parse(cell);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Loads an optional peer dependency, saying how to install it when missing. */
+async function optional<T>(name: string, load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (error) {
+    if ((error as { code?: string }).code?.includes("NOT_FOUND")) {
+      throw new Error(`${name} is needed for this: npm install ${name}`);
+    }
+    throw error;
+  }
+}
+
+async function parseParquet(data: Uint8Array): Promise<unknown[]> {
+  const [{ parquetReadObjects }, { compressors }] = await Promise.all([
+    optional("hyparquet", () => import("hyparquet")),
+    optional("hyparquet-compressors", () => import("hyparquet-compressors")),
+  ]);
+  const file = data.buffer.slice(
+    data.byteOffset,
+    data.byteOffset + data.byteLength,
+  ) as ArrayBuffer;
+  const rows = await parquetReadObjects({ file, compressors });
+  return rows.map(toJsonValue);
+}
+
+/**
+ * A decoded Parquet value as JSON keeps it exactly: 64-bit integers outside
+ * the safe range, NaN and Infinity as strings, timestamps as ISO strings,
+ * and bytes as text when they are UTF-8.
+ */
+function toJsonValue(value: unknown): unknown {
+  if (value === undefined) return null;
+  if (typeof value === "bigint") {
+    const number = Number(value);
+    return Number.isSafeInteger(number) ? number : value.toString();
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : String(value);
+  }
+  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Uint8Array) {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(value);
+    } catch {
+      return Array.from(value);
+    }
+  }
+  if (Array.isArray(value)) return value.map(toJsonValue);
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, toJsonValue(item)]),
+    );
+  }
+  return value;
+}
+
+// Reading linked files -----------------------------------------------------
+
+const CONTENT_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".pdf": "application/pdf",
+  ".json": "application/json",
+  ".jsonl": "application/jsonl",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".csv": "text/csv",
+  ".html": "text/html",
+  ".xml": "application/xml",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".mp4": "video/mp4",
+  ".zip": "application/zip",
+  ".parquet": "application/vnd.apache.parquet",
+};
+
+function contentType(filename: string, reported?: string | null): string {
+  const type = reported?.split(";")[0];
+  if (
+    reported &&
+    type !== "binary/octet-stream" &&
+    type !== "application/octet-stream"
+  ) {
+    return reported;
+  }
+  return (
+    CONTENT_TYPES[extname(filename).toLowerCase()] ?? "application/octet-stream"
+  );
+}
+
+const tooLarge = (size: number) =>
+  new Error(`${size} bytes is larger than the 25 MiB a file may hold`);
+
+interface S3Client {
+  send(command: unknown): Promise<{
+    ContentLength?: number;
+    ContentType?: string;
+    Body?: { transformToByteArray(): Promise<Uint8Array> };
+  }>;
+}
+
+let s3:
+  | Promise<{ client: S3Client; get: (bucket: string, key: string) => unknown }>
+  | undefined;
+
+/** The S3 client, from your AWS credentials and region. Tests replace it. */
+export function setS3ForTesting(
+  client: S3Client,
+  get: (bucket: string, key: string) => unknown,
+): void {
+  s3 = Promise.resolve({ client, get });
+}
+
+async function readS3(link: string, cap?: number): Promise<Content> {
+  s3 ??= optional(
+    "@aws-sdk/client-s3",
+    () => import("@aws-sdk/client-s3"),
+  ).then(({ S3Client, GetObjectCommand }) => ({
+    client: new S3Client({ followRegionRedirects: true }) as S3Client,
+    get: (Bucket: string, Key: string) => new GetObjectCommand({ Bucket, Key }),
+  }));
+  const { client, get } = await s3;
+  const url = new URL(link);
+  const key = decodeURIComponent(url.pathname.slice(1));
+  const response = await client.send(get(url.hostname, key));
+  if (cap !== undefined && (response.ContentLength ?? 0) > cap) {
+    throw tooLarge(response.ContentLength ?? 0);
+  }
+  const data =
+    (await response.Body?.transformToByteArray()) ?? new Uint8Array();
+  const filename = basename(key) || url.hostname;
+  return {
+    data,
+    filename,
+    contentType: contentType(filename, response.ContentType),
+  };
+}
+
+async function readHttp(link: string, cap?: number): Promise<Content> {
+  const response = await fetch(link, { redirect: "follow" });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const length = Number(response.headers.get("content-length") ?? 0);
+  if (cap !== undefined && length > cap) throw tooLarge(length);
+  const data = new Uint8Array(await response.arrayBuffer());
+  if (cap !== undefined && data.length > cap) throw tooLarge(data.length);
+  const filename = basename(new URL(link).pathname) || "file";
+  return {
+    data,
+    filename,
+    contentType: contentType(filename, response.headers.get("content-type")),
+  };
+}
+
+async function readLink(link: string, baseDir: string): Promise<Content> {
+  if (link.startsWith("s3://")) return readS3(link, DATASET_OBJECT_MAX_BYTES);
+  if (/^https?:\/\//.test(link))
+    return readHttp(link, DATASET_OBJECT_MAX_BYTES);
+  const path = resolve(baseDir, link);
+  const { size } = await stat(path);
+  if (size > DATASET_OBJECT_MAX_BYTES) throw tooLarge(size);
+  const filename = basename(path);
+  return {
+    data: await readFile(path),
+    filename,
+    contentType: contentType(filename),
+  };
+}
+
+function inlineContent(value: unknown, filename: string): Content {
+  const encode = (text: string) => new TextEncoder().encode(text);
+  if (typeof value === "string") {
+    return isJsonContainer(value)
+      ? {
+          data: encode(value),
+          filename: `${filename}.json`,
+          contentType: "application/json",
+        }
+      : {
+          data: encode(value),
+          filename: `${filename}.txt`,
+          contentType: "text/plain",
+        };
+  }
+  return {
+    data: encode(JSON.stringify(value)),
+    filename: `${filename}.json`,
+    contentType: "application/json",
+  };
+}
+
+// The import ----------------------------------------------------------------
+
+/**
+ * A column's schema from its values: one scalar type, nullable when a value
+ * is null, or any JSON value when the types are mixed or nested.
+ */
+function columnSchema(values: unknown[]): Record<string, unknown> {
+  const types = new Set<string>();
+  for (const value of values) {
+    if (value === null) continue;
+    const type = typeof value;
+    types.add(
+      type === "string" || type === "number" || type === "boolean"
+        ? type
+        : "json",
+    );
+  }
+  const [only] = types;
+  if (types.size !== 1 || only === "json") return {};
+  return values.includes(null)
+    ? { type: only, nullable: true }
+    : { type: only };
+}
+
+const isEmpty = (value: unknown) => value === null || value === "";
+
+/** Create a dataset from a table, storing the files its columns name. */
+export async function importTable(
+  factory: {
+    list(): Promise<{ name: string }[] | null>;
+    create(
+      name: string,
+      options: { schema: DatasetSchema; overwrite: boolean },
+    ): Promise<Dataset | null>;
+  },
+  client: JudgmentApiClient,
+  projectId: string,
+  source: string,
+  name: string,
+  options: ImportTableOptions = {},
+): Promise<ImportResult> {
+  const {
+    fileColumns = [],
+    inlineFileColumns = [],
+    nameColumn,
+    sourceColumns = true,
+    overwrite = false,
+    concurrency = 8,
+    batchSize = 100,
+  } = options;
+  const rows = await readTable(source);
+  const columns = Object.keys(rows[0]);
+  for (const column of [
+    ...fileColumns,
+    ...inlineFileColumns,
+    ...(nameColumn ? [nameColumn] : []),
+  ]) {
+    if (!columns.includes(column)) {
+      throw new Error(`${source} has no column '${column}'.`);
+    }
+  }
+  const both = fileColumns.find((column) => inlineFileColumns.includes(column));
+  if (both) {
+    throw new Error(
+      `'${both}' cannot be both a file and an inline file column.`,
+    );
+  }
+  const sourceNames = new Map(
+    sourceColumns ? fileColumns.map((c) => [c, `${c}_source`]) : [],
+  );
+  const taken = [...sourceNames.values()].find((n) => columns.includes(n));
+  if (taken) {
+    throw new Error(
+      `${source} already has a column '${taken}'; pass --no-source-columns or rename it.`,
+    );
+  }
+  if (
+    !overwrite &&
+    ((await factory.list()) ?? []).some((info) => info.name === name)
+  ) {
+    throw new Error(
+      `Dataset '${name}' already exists. Pass overwrite to replace it.`,
+    );
+  }
+
+  const baseDir = source.includes("://")
+    ? process.cwd()
+    : dirname(resolve(source));
+  const labels = rows.map((row, index) =>
+    nameColumn && row[nameColumn] !== null
+      ? String(row[nameColumn])
+      : `row-${index + 1}`,
+  );
+
+  // One job per distinct link, and one per inline cell. Each resolves to the
+  // stored object's id; identical bytes share one stored object.
+  const jobs = new Map<string, () => Promise<Content>>();
+  const cells: { index: number; column: string; key: string }[] = [];
+  rows.forEach((row, index) => {
+    for (const column of fileColumns) {
+      const link = row[column];
+      const sourceName = sourceNames.get(column);
+      if (sourceName) row[sourceName] = isEmpty(link) ? null : link;
+      if (isEmpty(link)) {
+        row[column] = null;
+        continue;
+      }
+      const key = `link:${String(link)}`;
+      if (!jobs.has(key)) jobs.set(key, () => readLink(String(link), baseDir));
+      cells.push({ index, column, key });
+    }
+    for (const column of inlineFileColumns) {
+      const value = row[column];
+      if (isEmpty(value)) {
+        row[column] = null;
+        continue;
+      }
+      const key = `inline:${index}:${column}`;
+      const filename =
+        inlineFileColumns.length === 1
+          ? labels[index]
+          : `${labels[index]}-${column}`;
+      jobs.set(key, () => Promise.resolve(inlineContent(value, filename)));
+      cells.push({ index, column, key });
+    }
+  });
+
+  const bySha256 = new Map<string, Promise<string>>();
+  const store = (content: Content) => {
+    const digest = createHash("sha256").update(content.data).digest("hex");
+    let id = bySha256.get(digest);
+    if (!id) {
+      id = uploadDatasetObject(client, projectId, content).then((o) => o.id);
+      bySha256.set(digest, id);
+    }
+    return id;
+  };
+  const limit = pLimit(concurrency);
+  const results = new Map<string, { id: string } | { error: string }>();
+  await Promise.all(
+    [...jobs].map(([key, read]) =>
+      limit(async () => {
+        try {
+          results.set(key, { id: await store(await read()) });
+        } catch (error) {
+          results.set(key, {
+            error: (error as Error).message || String(error),
+          });
+        }
+      }),
+    ),
+  );
+  let files = 0;
+  for (const id of bySha256.values()) {
+    if (
+      await id.then(
+        () => true,
+        () => false,
+      )
+    )
+      files++;
+  }
+
+  const failures: ImportFailure[] = [];
+  for (const { index, column, key } of cells) {
+    const result = results.get(key)!;
+    if ("error" in result) {
+      failures.push({
+        row: index + 1,
+        column,
+        source: key.startsWith("link:") ? key.slice(5) : "inline value",
+        error: result.error,
+      });
+      rows[index][column] = null;
+    } else {
+      rows[index][column] = result.id;
+    }
+  }
+
+  const ordered = columns.flatMap((column) => {
+    const sourceName = sourceNames.get(column);
+    return sourceName ? [column, sourceName] : [column];
+  });
+  const fileSet = new Set([...fileColumns, ...inlineFileColumns]);
+  const properties = Object.fromEntries(
+    ordered.map((column) => {
+      const values = rows.map((row) => row[column]);
+      if (!fileSet.has(column)) return [column, columnSchema(values)];
+      return [
+        column,
+        values.includes(null)
+          ? { type: "file", nullable: true }
+          : { type: "file" },
+      ];
+    }),
+  );
+
+  const dataset = await factory.create(name, {
+    schema: { type: "object", properties } as unknown as DatasetSchema,
+    overwrite,
+  });
+  if (!dataset) throw new Error("The project was not found.");
+  await dataset.addExamples(
+    rows.map((row) =>
+      Example.create(Object.fromEntries(ordered.map((c) => [c, row[c]]))),
+    ),
+    batchSize,
+  );
+  return { dataset, rows: rows.length, files, failures };
+}

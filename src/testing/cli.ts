@@ -19,6 +19,7 @@ import { JudgmentApi } from "../internal/api/operations";
 import { Judgeval } from "../Judgeval";
 import { JudgevalAPIError } from "../sql/client";
 import { VERSION } from "../version";
+import { datasetCli, DatasetUsageError } from "../datasets/cli";
 import * as environments from "./environments";
 import * as harbor from "./harbor";
 import { TestRunTimeoutError } from "./index";
@@ -56,7 +57,8 @@ Run test suites against the agent in this folder.
 
 Exit codes: 1 if a test case fails, 2 if the command could not do its job.
 Also: judgeval version
-      judgeval keys claim CODE [--env-file .env]   Write the API key a claim code reserved to an env file`;
+      judgeval keys claim CODE [--env-file .env]   Write the API key a claim code reserved to an env file
+      judgeval dataset import SOURCE --name NAME   Create a dataset from a table and the files it names (--help for options)`;
 
 /** A mistake in how the command was called; shown with exit code 2. */
 class UsageError extends Error {}
@@ -455,11 +457,13 @@ export async function runCli(argv: string[]): Promise<number> {
     }
     if (argv[0] === "test") return await test(argv.slice(1));
     if (argv[0] === "keys") return await keys(argv.slice(1));
+    if (argv[0] === "dataset") return await datasetCli(argv.slice(1));
     console.log(USAGE);
     return argv.includes("--help") || argv.includes("-h") ? 0 : 2;
   } catch (error) {
     const fixable =
       error instanceof UsageError ||
+      error instanceof DatasetUsageError ||
       error instanceof runner.RunnerError ||
       error instanceof TestRunTimeoutError ||
       error instanceof JudgevalAPIError ||
