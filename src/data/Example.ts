@@ -126,7 +126,7 @@ export class Example {
       ...this._properties,
       example_id: this.exampleId,
       created_at: this.createdAt,
-      name: this.name,
+      name: this.name ?? this._properties.name ?? null,
     };
     // result satisfies ExampleDict structurally — example_id and created_at
     // are always present strings, plus arbitrary extra keys.

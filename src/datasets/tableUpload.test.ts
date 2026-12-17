@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import { JudgmentApiClient } from "../internal/api/client";
+import { Example } from "../data/Example";
 import { DatasetFactory } from "./DatasetFactory";
 import { DatasetUploadsUnavailableError, readTable } from "./tableUpload";
 
@@ -350,4 +351,5 @@ test("columns named like row metadata survive readback without replacing it", as
     example_id,
     created_at,
   });
+  expect(Example.create({ name: "made here" }).toJSON().name).toBe("made here");
 });
