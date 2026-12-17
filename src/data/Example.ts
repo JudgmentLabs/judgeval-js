@@ -97,8 +97,10 @@ export class Example {
     created_at?: string | null;
     data?: Record<string, unknown> | null;
   }): Example {
-    return new Example(row.example_id, row.created_at ?? "", null, {
-      ...(row.data ?? {}),
+    const data = row.data ?? {};
+    const name = typeof data.name === "string" ? data.name : null;
+    return new Example(row.example_id, row.created_at ?? "", name, {
+      ...data,
     });
   }
 
@@ -119,14 +121,13 @@ export class Example {
 
   /** Serialize to the API wire format. */
   toJSON(): ExampleDict {
+    // The example's own ID and timestamp win over a column of the same name.
     const result: Record<string, unknown> = {
+      ...this._properties,
       example_id: this.exampleId,
       created_at: this.createdAt,
       name: this.name,
     };
-    for (const [key, value] of Object.entries(this._properties)) {
-      result[key] = value;
-    }
     // result satisfies ExampleDict structurally — example_id and created_at
     // are always present strings, plus arbitrary extra keys.
     return result as ExampleDict;

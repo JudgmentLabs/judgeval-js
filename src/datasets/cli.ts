@@ -56,7 +56,13 @@ export async function datasetCli(argv: string[]): Promise<number> {
     throw new DatasetUsageError("--concurrency must be a positive integer.");
   }
   const projectName = values.project ?? loadConfig(process.cwd()).project;
-  const client = await Judgeval.create({ projectName });
+  const client = await Judgeval.create({ projectName }).catch(
+    (error: unknown) => {
+      throw new DatasetUsageError(
+        error instanceof Error ? error.message : String(error),
+      );
+    },
+  );
   // A missing file, a bad table or a refused request: the message is what
   // the user needs, not a stack.
   const result = await client.datasets

@@ -332,3 +332,22 @@ test("quotes inside an unquoted cell are kept as text", async () => {
     "A quoted field is never closed.",
   );
 });
+
+test("columns named like row metadata survive readback without replacing it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(join(dir, "cases.csv"), "name,example_id\nfirst,42\n");
+
+  await factory().uploadTable(join(dir, "cases.csv"), "cases");
+  const [example] = (await factory().get("cases"))!.examples;
+
+  const { example_id, created_at } = api.datasets.get("cases")!.examples[0] as {
+    example_id: string;
+    created_at: string;
+  };
+  expect(example.properties).toEqual({ name: "first", example_id: 42 });
+  expect(example.toJSON()).toEqual({
+    name: "first",
+    example_id,
+    created_at,
+  });
+});
