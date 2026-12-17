@@ -644,11 +644,12 @@ async function rowReferences(
       continue;
     }
     // A CSV column that mixes single keys and JSON lists stays text, so a
-    // list is read from each cell on its own.
-    const keys =
-      typeof cell === "string" && isJsonContainer(cell)
+    // list is read from each cell on its own, unless the text is itself a key.
+    const parsed =
+      typeof cell === "string" && !rowIds.has(cell) && isJsonContainer(cell)
         ? (JSON.parse(cell) as unknown)
-        : cell;
+        : undefined;
+    const keys = Array.isArray(parsed) ? parsed : cell;
     row[column] = (Array.isArray(keys) ? keys : [keys]).map((key) => {
       const matches = rowIds.get(String(key)) ?? [];
       if (matches.length !== 1) {

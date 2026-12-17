@@ -388,12 +388,18 @@ test("a rows column stores the ids of the rows its keys name in another dataset"
       data: { sample_id: `s${i}` },
     })),
   });
+  api.datasets.get("corpus")!.examples.push({
+    example_id: "ex-literal",
+    data: { sample_id: '["s3"]' },
+  });
   const dir = mkdtempSync(join(tmpdir(), "import-"));
   writeFileSync(
     join(dir, "questions.jsonl"),
     '{"q": "a", "gold": ["s1", "s149"]}\n' +
       '{"q": "b", "gold": "[\\"s7\\"]"}\n' +
-      '{"q": "c", "gold": null}\n',
+      '{"q": "c", "gold": null}\n' +
+      '{"q": "d", "gold": "[\\"s3\\"]"}\n' +
+      '{"q": "e", "gold": ["s3"]}\n',
   );
   const rowColumns = { gold: { dataset: "corpus", keyColumn: "sample_id" } };
 
@@ -412,6 +418,8 @@ test("a rows column stores the ids of the rows its keys name in another dataset"
     { q: "a", gold: ["ex-1", "ex-149"] },
     { q: "b", gold: ["ex-7"] },
     { q: "c", gold: null },
+    { q: "d", gold: ["ex-literal"] },
+    { q: "e", gold: ["ex-3"] },
   ]);
   writeFileSync(join(dir, "bad.jsonl"), '{"q": "d", "gold": "s999"}\n');
   await expect(
