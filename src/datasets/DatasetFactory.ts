@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { DatasetObject, JudgmentApiClient } from "../internal/api/client";
 import type { PullAllOfflineDatasetsResponse } from "../internal/api/models";
@@ -6,6 +6,7 @@ import { Example, type ExampleDict } from "../data/Example";
 import { Logger } from "../utils/logger";
 import { Dataset } from "./Dataset";
 import {
+  DATASET_OBJECT_MAX_BYTES,
   type UploadResult,
   type UploadTableOptions,
   uploadTable,
@@ -176,6 +177,12 @@ export class DatasetFactory {
     const filename =
       options.filename ?? (typeof file === "string" ? basename(file) : "");
     if (!filename) throw new Error("Pass filename when uploading bytes.");
+    if (
+      typeof file === "string" &&
+      (await stat(file)).size > DATASET_OBJECT_MAX_BYTES
+    ) {
+      throw new Error(`${file} is larger than 25 MiB`);
+    }
     return uploadDatasetObject(this._client, projectId, {
       data: typeof file === "string" ? await readFile(file) : file,
       filename,

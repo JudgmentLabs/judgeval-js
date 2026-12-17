@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, posix, resolve } from "node:path";
 import { Example } from "../data/Example";
-import type { JudgmentApiClient } from "../internal/api/client";
+import { HttpError, type JudgmentApiClient } from "../internal/api/client";
 import { pLimit } from "../utils/p-limit";
 import type { Dataset } from "./Dataset";
 import type { DatasetSchema } from "./schema";
@@ -71,6 +71,15 @@ interface Content {
 
 type Row = Record<string, unknown>;
 
+/**
+ * Judgment refused to start any file upload: the API key cannot upload, or
+ * dataset files are not enabled for the organization.
+ */
+export class DatasetUploadsUnavailableError extends Error {}
+
+/** An optional package the table needs is not installed. */
+export class MissingPackageError extends Error {}
+
 /** Store bytes as a dataset object through a signed upload URL. */
 export async function uploadDatasetObject(
   client: JudgmentApiClient,
@@ -82,10 +91,24 @@ export async function uploadDatasetObject(
   if (data.length > DATASET_OBJECT_MAX_BYTES) {
     throw new Error(`${filename} is larger than 25 MiB`);
   }
-  const upload = await client.postV1projectsDatasetObjectsUploads(projectId, {
-    content_type: contentType,
-    size_bytes: data.length,
-  });
+  const upload = await client
+    .postV1projectsDatasetObjectsUploads(projectId, {
+      content_type: contentType,
+      size_bytes: data.length,
+    })
+    .catch((error: unknown) => {
+      // Starting an upload depends only on the key and the organization,
+      // never on the file, so these refusals apply to every file.
+      if (
+        error instanceof HttpError &&
+        [401, 403, 404].includes(error.status)
+      ) {
+        throw new DatasetUploadsUnavailableError(
+          `Judgment refused file uploads (HTTP ${error.status}): check the API key, and that dataset files are enabled for this organization.`,
+        );
+      }
+      throw error;
+    });
   // The signed URL carries its own authorization, and binds this exact
   // Content-Type and length.
   const put = await fetch(upload.upload_url, {
@@ -263,7 +286,9 @@ async function optional<T>(name: string, load: () => Promise<T>): Promise<T> {
     return await load();
   } catch (error) {
     if ((error as { code?: string }).code?.includes("NOT_FOUND")) {
-      throw new Error(`${name} is needed for this: npm install ${name}`);
+      throw new MissingPackageError(
+        `${name} is needed for this: npm install ${name}`,
+      );
     }
     throw error;
   }
@@ -424,7 +449,13 @@ function resolveLink(link: string, source: string): string {
   if (link.includes("://")) {
     throw new Error("Links must be s3://, https:// or a path");
   }
-  if (/^https?:\/\//.test(source)) return new URL(link, source).href;
+  if (/^https?:\/\//.test(source)) {
+    const resolved = new URL(link, source).href;
+    if (!/^https?:\/\//.test(resolved)) {
+      throw new Error("A link in a web table must be a web address");
+    }
+    return resolved;
+  }
   if (source.startsWith("s3://")) {
     const url = new URL(source);
     const key = posix.normalize(
@@ -507,7 +538,7 @@ const isEmpty = (value: unknown) => value === null || value === "";
 /** Create a dataset from a table, storing the files its columns name. */
 export async function uploadTable(
   factory: {
-    list(): Promise<{ name: string }[] | null>;
+    list(): Promise<{ name: string; test_config_count?: number }[] | null>;
     create(
       name: string,
       options: { schema: DatasetSchema; overwrite: boolean },
@@ -562,17 +593,22 @@ export async function uploadTable(
       `${source} already has a column '${taken}'; pass --no-source-columns or rename it.`,
     );
   }
-  if (
-    !overwrite &&
-    ((await factory.list()) ?? []).some((info) => info.name === name)
-  ) {
+  const existing = ((await factory.list()) ?? []).find(
+    (info) => info.name === name,
+  );
+  if (existing && !overwrite) {
     throw new Error(
       `Dataset '${name}' already exists. Pass overwrite to replace it.`,
     );
   }
+  if (existing?.test_config_count) {
+    throw new Error(
+      `Dataset '${name}' is used by ${existing.test_config_count} test config(s), so it cannot be replaced. Upload under another name.`,
+    );
+  }
 
   const labels = rows.map((row, index) =>
-    nameColumn && row[nameColumn] !== null
+    nameColumn && !isEmpty(row[nameColumn])
       ? String(row[nameColumn])
       : `row-${index + 1}`,
   );
@@ -622,12 +658,23 @@ export async function uploadTable(
   };
   const limit = pLimit(concurrency);
   const results = new Map<string, { id: string } | { error: string }>();
+  // An error every file would hit the same way: stop before any dataset is
+  // created.
+  let fatal: Error | undefined;
   await Promise.all(
     [...jobs].map(([key, read]) =>
       limit(async () => {
+        if (fatal) return;
         try {
           results.set(key, { id: await store(await read()) });
         } catch (error) {
+          if (
+            error instanceof DatasetUploadsUnavailableError ||
+            error instanceof MissingPackageError
+          ) {
+            fatal ??= error;
+            return;
+          }
           results.set(key, {
             error: (error as Error).message || String(error),
           });
@@ -635,6 +682,7 @@ export async function uploadTable(
       }),
     ),
   );
+  if (fatal) throw fatal;
   let files = 0;
   for (const id of bySha256.values()) {
     if (

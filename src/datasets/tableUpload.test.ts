@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import { JudgmentApiClient } from "../internal/api/client";
 import { DatasetFactory } from "./DatasetFactory";
-import { setS3ForTesting } from "./tableUpload";
+import { DatasetUploadsUnavailableError, setS3ForTesting } from "./tableUpload";
 
 /** The dataset and dataset object routes, and the storage bucket, in memory. */
 class FakeJudgment {
@@ -20,7 +20,10 @@ class FakeJudgment {
     { schema: unknown; examples: Record<string, unknown>[] }
   >();
 
-  constructor(existing: string[] = []) {
+  constructor(
+    existing: string[] = [],
+    private readonly uploadsEnabled = true,
+  ) {
     for (const name of existing) {
       this.datasets.set(name, { schema: {}, examples: [] });
     }
@@ -46,6 +49,9 @@ class FakeJudgment {
       examples: Record<string, unknown>[];
     };
     if (path === "/v1/projects/p1/dataset-objects/uploads") {
+      if (!this.uploadsEnabled) {
+        return new Response("not found", { status: 404 });
+      }
       const id = crypto.randomUUID();
       this.pending.set(id, body);
       return Response.json({
@@ -86,9 +92,7 @@ class FakeJudgment {
   rows(name: string) {
     return this.datasets
       .get(name)!
-      .examples.map(
-        ({ example_id: _id, created_at: _at, name: _name, ...row }) => row,
-      );
+      .examples.map((example) => example.data as Record<string, unknown>);
   }
 }
 
@@ -121,7 +125,7 @@ test("CSV file links are copied once and failures leave empty cells", async () =
   writeFileSync(join(dir, "images", "copy.png"), "png-a");
   writeFileSync(
     join(dir, "cases.csv"),
-    "question,score,image\n" +
+    "name,score,image\n" +
       '"first, quoted",1,images/a.png\n' +
       "second,2.5,images/a.png\n" +
       "third,,images/copy.png\n" +
@@ -145,7 +149,7 @@ test("CSV file links are copied once and failures leave empty cells", async () =
   expect(api.datasets.get("cases")!.schema).toEqual({
     type: "object",
     properties: {
-      question: { type: "string" },
+      name: { type: "string" },
       score: { type: "number", nullable: true },
       image: { type: "file", nullable: true },
       image_source: { type: "string", nullable: true },
@@ -159,25 +163,25 @@ test("CSV file links are copied once and failures leave empty cells", async () =
   expect(stored).toEqual({ contentType: "image/png", content: "png-a" });
   expect(api.rows("cases")).toEqual([
     {
-      question: "first, quoted",
+      name: "first, quoted",
       score: 1,
       image: id,
       image_source: "images/a.png",
     },
-    { question: "second", score: 2.5, image: id, image_source: "images/a.png" },
+    { name: "second", score: 2.5, image: id, image_source: "images/a.png" },
     {
-      question: "third",
+      name: "third",
       score: null,
       image: id,
       image_source: "images/copy.png",
     },
     {
-      question: "fourth",
+      name: "fourth",
       score: 4,
       image: null,
       image_source: "images/missing.png",
     },
-    { question: "fifth", score: 5, image: null, image_source: null },
+    { name: "fifth", score: 5, image: null, image_source: null },
   ]);
 });
 
@@ -273,4 +277,18 @@ test("an existing dataset is refused before any file is stored", async () => {
     }),
   ).rejects.toThrow("already exists");
   expect(api.objects.size).toBe(0);
+});
+
+test("refused uploads stop before the dataset is created", async () => {
+  api = new FakeJudgment([], false);
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(join(dir, "a.txt"), "a");
+  writeFileSync(join(dir, "cases.jsonl"), '{"doc": "a.txt"}\n');
+
+  await expect(
+    factory().uploadTable(join(dir, "cases.jsonl"), "cases", {
+      fileColumns: ["doc"],
+    }),
+  ).rejects.toBeInstanceOf(DatasetUploadsUnavailableError);
+  expect(api.datasets.size).toBe(0);
 });

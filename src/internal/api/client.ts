@@ -360,23 +360,29 @@ export class JudgmentApiClient {
     );
   }
 
-  private postUnlisted<T>(path: string, body: unknown): Promise<T> {
-    return ok(
-      fetch(`${this.baseUrl.replace(/\/+$/, "")}${path}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.apiKey}`,
-          "X-Organization-Id": this.organizationId,
-        },
-        body: JSON.stringify(body),
-      }).then(async (response) => {
-        const text = await response.text();
-        return response.ok
-          ? { data: JSON.parse(text) as T, response }
-          : { error: text, response };
-      }),
-    );
+  private async postUnlisted<T>(path: string, body: unknown): Promise<T> {
+    const response = await fetch(`${this.baseUrl.replace(/\/+$/, "")}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.apiKey}`,
+        "X-Organization-Id": this.organizationId,
+      },
+      body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new HttpError(response.status, text);
+    return JSON.parse(text) as T;
+  }
+}
+
+/** A refused request, as `HTTP <status>: <body>`, keeping the status. */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    body: string,
+  ) {
+    super(`HTTP ${status}: ${body}`);
   }
 }
 

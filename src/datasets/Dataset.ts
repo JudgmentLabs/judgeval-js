@@ -57,7 +57,15 @@ export class Dataset {
       await this._client.postV1projectsDatasetsByDatasetIdentifierExamples(
         this.projectId,
         this.name,
-        { examples: batch.map((e) => e.toJSON()) },
+        {
+          // Columns nest under `data`, so a column may have any name, even
+          // one the server reads at the top level such as `name`.
+          examples: batch.map((e) => ({
+            example_id: e.exampleId,
+            created_at: e.createdAt,
+            data: e.properties,
+          })),
+        },
       );
     }
   }
