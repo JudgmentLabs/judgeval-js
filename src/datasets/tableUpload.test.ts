@@ -113,7 +113,7 @@ class FakeJudgment {
       const hasMore = start + limit < stored.examples.length;
       const last = entries[entries.length - 1];
       return Response.json({
-        dataset: { dataset_id: `${name}-id`, name, creator_id: null },
+        dataset: { dataset_id: name, name, creator_id: null },
         entries: entries.map((example) => ({ example })),
         metadata: {
           hasMore,
@@ -392,7 +392,7 @@ test("a rows column stores the ids of the rows its keys name in another dataset"
   writeFileSync(
     join(dir, "questions.jsonl"),
     '{"q": "a", "gold": ["s1", "s149"]}\n' +
-      '{"q": "b", "gold": "s7"}\n' +
+      '{"q": "b", "gold": "[\\"s7\\"]"}\n' +
       '{"q": "c", "gold": null}\n',
   );
   const rowColumns = { gold: { dataset: "corpus", keyColumn: "sample_id" } };
@@ -405,7 +405,7 @@ test("a rows column stores the ids of the rows its keys name in another dataset"
     type: "object",
     properties: {
       q: { type: "string" },
-      gold: { type: "dataset_rows", dataset_id: "corpus-id", nullable: true },
+      gold: { type: "dataset_rows", dataset_id: "corpus", nullable: true },
     },
   });
   expect(api.rows("questions")).toEqual([
@@ -423,4 +423,10 @@ test("a rows column stores the ids of the rows its keys name in another dataset"
     }),
   ).rejects.toThrow("Dataset 'missing' was not found.");
   expect(api.datasets.has("bad")).toBe(false);
+  await expect(
+    factory().uploadTable(join(dir, "questions.jsonl"), "corpus", {
+      rowColumns,
+      overwrite: true,
+    }),
+  ).rejects.toThrow("the dataset this upload replaces");
 });

@@ -643,7 +643,13 @@ async function rowReferences(
       nullable = true;
       continue;
     }
-    row[column] = (Array.isArray(cell) ? cell : [cell]).map((key) => {
+    // A CSV column that mixes single keys and JSON lists stays text, so a
+    // list is read from each cell on its own.
+    const keys =
+      typeof cell === "string" && isJsonContainer(cell)
+        ? (JSON.parse(cell) as unknown)
+        : cell;
+    row[column] = (Array.isArray(keys) ? keys : [keys]).map((key) => {
       const matches = rowIds.get(String(key)) ?? [];
       if (matches.length !== 1) {
         const problem = matches.length ? `${matches.length} rows` : "no row";
@@ -662,7 +668,9 @@ async function rowReferences(
 /** Create a dataset from a table, storing the files its columns name. */
 export async function uploadTable(
   factory: {
-    list(): Promise<{ name: string; test_config_count?: number }[] | null>;
+    list(): Promise<
+      { dataset_id: string; name: string; test_config_count?: number }[] | null
+    >;
     create(
       name: string,
       options: {
@@ -751,6 +759,15 @@ export async function uploadTable(
     rowSchemas.set(
       column,
       await rowReferences(client, projectId, rows, column, dataset, keyColumn),
+    );
+  }
+
+  const replaced = [...rowSchemas].find(
+    ([, schema]) => schema.dataset_id === existing?.dataset_id,
+  );
+  if (replaced) {
+    throw new Error(
+      `Column '${replaced[0]}' links to rows of '${name}', the dataset this upload replaces.`,
     );
   }
 
