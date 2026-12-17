@@ -332,6 +332,69 @@ export class JudgmentApiClient {
       }),
     );
   }
+
+  // The dataset object upload routes are hidden from the public spec while
+  // they sit behind the tests_redesign flag, so they have no typed paths.
+  postV1projectsDatasetObjectsUploads(
+    projectId: string,
+    payload: { content_type: string; size_bytes: number },
+  ) {
+    return this.postUnlisted<{
+      upload_id: string;
+      upload_url: string;
+      expires_in_seconds: number;
+    }>(
+      `/v1/projects/${encodeURIComponent(projectId)}/dataset-objects/uploads`,
+      payload,
+    );
+  }
+
+  postV1projectsDatasetObjectsUploadsComplete(
+    projectId: string,
+    uploadId: string,
+    payload: { filename: string },
+  ) {
+    return this.postUnlisted<{ object: DatasetObject }>(
+      `/v1/projects/${encodeURIComponent(projectId)}/dataset-objects/uploads/${encodeURIComponent(uploadId)}/complete`,
+      payload,
+    );
+  }
+
+  private async postUnlisted<T>(path: string, body: unknown): Promise<T> {
+    const response = await fetch(`${this.baseUrl.replace(/\/+$/, "")}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.apiKey}`,
+        "X-Organization-Id": this.organizationId,
+      },
+      body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new HttpError(response.status, text);
+    return JSON.parse(text) as T;
+  }
+}
+
+/** A refused request, as `HTTP <status>: <body>`, keeping the status. */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    body: string,
+  ) {
+    super(`HTTP ${status}: ${body}`);
+  }
+}
+
+/** A file stored in Judgment; its `id` is the value of a `file` column. */
+export interface DatasetObject {
+  id: string;
+  kind: string;
+  filename: string | null;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  created_at: string;
 }
 
 /** Returns the response data, throwing `HTTP <status>: <body>` on failure. */

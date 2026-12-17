@@ -7,7 +7,15 @@ import { promisify } from "util";
 
 const execAsync = promisify(exec);
 const minify = !process.argv.includes("--dev");
-const external = ["@opentelemetry/*", "node:*"];
+// Optional peers that `judgeval dataset import` loads only when a table needs
+// them, so the SDK neither bundles nor requires them.
+const external = [
+  "@opentelemetry/*",
+  "node:*",
+  "@aws-sdk/client-s3",
+  "hyparquet",
+  "hyparquet-compressors",
+];
 
 const configs = [
   {

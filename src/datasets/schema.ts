@@ -1,8 +1,9 @@
 import { Example } from "../data/Example";
 
 /**
- * A dataset column type: a JSON Schema primitive or the Judgment pointer type
- * `"trace"` (whose stored value is a trace id rather than literal data).
+ * A dataset column type: a JSON Schema primitive or a Judgment pointer type,
+ * whose stored value is an id rather than literal data: `"trace"` (a trace id)
+ * or `"file"` (the id {@link DatasetFactory.uploadFile} returns).
  */
 export type DatasetColumnType =
   | "string"
@@ -11,11 +12,14 @@ export type DatasetColumnType =
   | "boolean"
   | "array"
   | "object"
-  | "trace";
+  | "trace"
+  | "file";
 
 /** A single dataset column declaration. */
 export interface DatasetSchemaProperty {
   type: DatasetColumnType;
+  /** Also accept null. */
+  nullable?: boolean;
 }
 
 /**

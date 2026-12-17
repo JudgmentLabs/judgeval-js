@@ -1,0 +1,355 @@
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parquetWriteBuffer } from "hyparquet-writer";
+import { JudgmentApiClient } from "../internal/api/client";
+import { Example } from "../data/Example";
+import { DatasetFactory } from "./DatasetFactory";
+import { DatasetUploadsUnavailableError, readTable } from "./tableUpload";
+
+/** The S3 bucket, keyed by "bucket/key". */
+const s3Objects = new Map<string, Uint8Array>();
+void mock.module("@aws-sdk/client-s3", () => ({
+  GetObjectCommand: class {
+    constructor(readonly input: { Bucket: string; Key: string }) {}
+  },
+  S3Client: class {
+    send({ input }: { input: { Bucket: string; Key: string } }) {
+      const body = s3Objects.get(`${input.Bucket}/${input.Key}`);
+      if (!body) return Promise.reject(new Error("AccessDenied"));
+      return Promise.resolve({
+        ContentLength: body.length,
+        ContentType: "binary/octet-stream",
+        Body: { transformToWebStream: () => new Response(body).body },
+      });
+    }
+  },
+}));
+
+/** The dataset and dataset object routes, and the storage bucket, in memory. */
+class FakeJudgment {
+  pending = new Map<string, { content_type: string; size_bytes: number }>();
+  uploaded = new Map<string, Uint8Array>();
+  objects = new Map<
+    string,
+    { filename: string; contentType: string; content: string }
+  >();
+  datasets = new Map<
+    string,
+    { schema: unknown; examples: Record<string, unknown>[] }
+  >();
+
+  constructor(
+    existing: string[] = [],
+    private readonly uploadsEnabled = true,
+  ) {
+    for (const name of existing) {
+      this.datasets.set(name, { schema: {}, examples: [] });
+    }
+  }
+
+  async handle(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (url.host === "storage.test") {
+      const upload = this.pending.get(path.slice(1))!;
+      const body = new Uint8Array(await request.arrayBuffer());
+      expect(body.length).toBe(upload.size_bytes);
+      expect(request.headers.get("content-type")).toBe(upload.content_type);
+      this.uploaded.set(path.slice(1), body);
+      return new Response(null, { status: 200 });
+    }
+    const body = (request.method === "GET" ? {} : await request.json()) as {
+      name: string;
+      schema: unknown;
+      filename: string;
+      content_type: string;
+      size_bytes: number;
+      examples: Record<string, unknown>[];
+    };
+    if (path === "/v1/projects/p1/dataset-objects/uploads") {
+      if (!this.uploadsEnabled) {
+        return new Response("not found", { status: 404 });
+      }
+      const id = crypto.randomUUID();
+      this.pending.set(id, body);
+      return Response.json({
+        upload_id: id,
+        upload_url: `https://storage.test/${id}`,
+        expires_in_seconds: 900,
+      });
+    }
+    const complete = /dataset-objects\/uploads\/(.+)\/complete$/.exec(path);
+    if (complete) {
+      const id = crypto.randomUUID();
+      this.objects.set(id, {
+        filename: body.filename,
+        contentType: this.pending.get(complete[1])!.content_type,
+        content: new TextDecoder().decode(this.uploaded.get(complete[1])),
+      });
+      return Response.json({ object: { id, kind: "file" } });
+    }
+    if (path === "/v1/projects/p1/datasets" && request.method === "GET") {
+      return Response.json(
+        [...this.datasets.keys()].map((name) => ({ name, dataset_id: name })),
+      );
+    }
+    if (path === "/v1/projects/p1/datasets") {
+      this.datasets.set(body.name, { schema: body.schema, examples: [] });
+      return Response.json({ dataset_id: body.name });
+    }
+    const dataset = /datasets\/([^/]+)$/.exec(path);
+    if (dataset && request.method === "GET") {
+      return Response.json({
+        name: dataset[1],
+        examples: this.datasets.get(decodeURIComponent(dataset[1]))!.examples,
+      });
+    }
+    const examples = /datasets\/(.+)\/examples$/.exec(path);
+    if (examples) {
+      this.datasets
+        .get(decodeURIComponent(examples[1]))!
+        .examples.push(...body.examples);
+      return Response.json({ version_added: 1 });
+    }
+    return new Response("not found", { status: 404 });
+  }
+
+  rows(name: string) {
+    return this.datasets
+      .get(name)!
+      .examples.map((example) => example.data as Record<string, unknown>);
+  }
+}
+
+let api: FakeJudgment;
+
+beforeEach(() => {
+  api = new FakeJudgment();
+  spyOn(globalThis, "fetch").mockImplementation(((
+    input: Request | string,
+    init?: RequestInit,
+  ) =>
+    api.handle(new Request(input as string, init))) as unknown as typeof fetch);
+});
+
+afterEach(() => {
+  (globalThis.fetch as unknown as { mockRestore(): void }).mockRestore();
+});
+
+const factory = () =>
+  new DatasetFactory(
+    new JudgmentApiClient("https://api.test", "key", "org"),
+    "p1",
+    "proj",
+  );
+
+test("CSV file links are copied once and failures leave empty cells", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  mkdirSync(join(dir, "images"));
+  writeFileSync(join(dir, "images", "a.png"), "png-a");
+  writeFileSync(join(dir, "images", "copy.png"), "png-a");
+  writeFileSync(
+    join(dir, "cases.csv"),
+    "name,score,image\n" +
+      '"first, quoted",1,images/a.png\n' +
+      "second,2.5,images/a.png\n" +
+      "third,,images/copy.png\n" +
+      "fourth,4,images/missing.png\n" +
+      "fifth,5,\n",
+  );
+
+  const result = await factory().uploadTable(join(dir, "cases.csv"), "cases", {
+    fileColumns: ["image"],
+  });
+
+  expect(result!.rows).toBe(5);
+  expect(result!.dataset.length).toBe(5);
+  const fetched = await factory().get("cases");
+  expect(fetched!.examples.map((example) => example.get("name"))).toEqual([
+    "first, quoted",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+  ]);
+  expect(result!.files).toBe(1);
+  expect(
+    result!.failures.map(({ row, column, source }) => ({
+      row,
+      column,
+      source,
+    })),
+  ).toEqual([{ row: 4, column: "image", source: "images/missing.png" }]);
+  expect(api.datasets.get("cases")!.schema).toEqual({
+    type: "object",
+    properties: {
+      name: { type: "string" },
+      score: { type: "number", nullable: true },
+      image: { type: "file", nullable: true },
+      image_source: { type: "string", nullable: true },
+    },
+  });
+  const [id] = api.objects.keys();
+  // Both links hold the same bytes, stored once under whichever name was
+  // read first.
+  const { filename, ...stored } = api.objects.get(id)!;
+  expect(["a.png", "copy.png"]).toContain(filename);
+  expect(stored).toEqual({ contentType: "image/png", content: "png-a" });
+  expect(api.rows("cases")).toEqual([
+    {
+      name: "first, quoted",
+      score: 1,
+      image: id,
+      image_source: "images/a.png",
+    },
+    { name: "second", score: 2.5, image: id, image_source: "images/a.png" },
+    {
+      name: "third",
+      score: null,
+      image: id,
+      image_source: "images/copy.png",
+    },
+    {
+      name: "fourth",
+      score: 4,
+      image: null,
+      image_source: "images/missing.png",
+    },
+    { name: "fifth", score: 5, image: null, image_source: null },
+  ]);
+});
+
+test("a Parquet table in S3 stores its inline column and its s3 links", async () => {
+  const trajectory = JSON.stringify({ steps: [{ role: "user" }] });
+  for (const [key, body] of [
+    [
+      "bench/corpus.parquet",
+      new Uint8Array(
+        parquetWriteBuffer({
+          columnData: [
+            { name: "sample_id", data: ["t1", "t2"] },
+            { name: "steps", data: [3, 7], type: "INT32" },
+            { name: "trajectory", data: [trajectory, '{"steps": []}'] },
+            {
+              name: "screenshot",
+              // Relative to the table's own S3 folder; a remote table can
+              // never name a file on this machine.
+              data: ["shots/t1#v2.png", "/etc/passwd"],
+            },
+          ],
+        }),
+      ),
+    ],
+    ["bench/shots/t1#v2.png", new TextEncoder().encode("shot-1")],
+    ["bench/shots/t1", new TextEncoder().encode("wrong object")],
+  ] as const) {
+    s3Objects.set(key, body);
+  }
+
+  const result = await factory().uploadTable(
+    "s3://bench/corpus.parquet",
+    "corpus",
+    {
+      fileColumns: ["screenshot"],
+      inlineFileColumns: ["trajectory"],
+      nameColumn: "sample_id",
+      sourceColumns: false,
+    },
+  );
+
+  expect(result!.failures).toEqual([
+    {
+      row: 2,
+      column: "screenshot",
+      source: "/etc/passwd",
+      error: "A path in an S3 table must stay inside its bucket",
+    },
+  ]);
+  expect(api.datasets.get("corpus")!.schema).toEqual({
+    type: "object",
+    properties: {
+      sample_id: { type: "string" },
+      steps: { type: "number" },
+      trajectory: { type: "file" },
+      screenshot: { type: "file", nullable: true },
+    },
+  });
+  const [first, second] = api.rows("corpus");
+  expect(api.objects.get(first.trajectory as string)).toEqual({
+    filename: "t1.json",
+    contentType: "application/json",
+    content: trajectory,
+  });
+  expect(api.objects.get(first.screenshot as string)).toEqual({
+    filename: "t1#v2.png",
+    contentType: "image/png",
+    content: "shot-1",
+  });
+  expect(second.screenshot).toBeNull();
+});
+
+test("an existing dataset is refused before any file is stored", async () => {
+  api = new FakeJudgment(["cases"]);
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(join(dir, "a.txt"), "a");
+  writeFileSync(join(dir, "cases.jsonl"), '{"doc": "a.txt"}\n');
+
+  await expect(
+    factory().uploadTable(join(dir, "cases.jsonl"), "cases", {
+      fileColumns: ["doc"],
+    }),
+  ).rejects.toThrow("already exists");
+  expect(api.objects.size).toBe(0);
+});
+
+test("refused uploads stop before the dataset is created", async () => {
+  api = new FakeJudgment([], false);
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(join(dir, "a.txt"), "a");
+  writeFileSync(join(dir, "cases.jsonl"), '{"doc": "a.txt"}\n');
+
+  await expect(
+    factory().uploadTable(join(dir, "cases.jsonl"), "cases", {
+      fileColumns: ["doc"],
+    }),
+  ).rejects.toBeInstanceOf(DatasetUploadsUnavailableError);
+  expect(api.datasets.size).toBe(0);
+});
+
+test("quotes inside an unquoted cell are kept as text", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(
+    join(dir, "cases.tsv"),
+    'id\ttrajectory\tquestion\n1\t{"a": "hello"}\tWhat is a 6" pipe?\n',
+  );
+  writeFileSync(join(dir, "open.csv"), 'id,question\n1,"never closed\n');
+
+  expect(await readTable(join(dir, "cases.tsv"))).toEqual([
+    { id: 1, trajectory: { a: "hello" }, question: 'What is a 6" pipe?' },
+  ]);
+  await expect(readTable(join(dir, "open.csv"))).rejects.toThrow(
+    "A quoted field is never closed.",
+  );
+});
+
+test("columns named like row metadata survive readback without replacing it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(join(dir, "cases.csv"), "name,example_id\nfirst,42\n");
+
+  await factory().uploadTable(join(dir, "cases.csv"), "cases");
+  const [example] = (await factory().get("cases"))!.examples;
+
+  const { example_id, created_at } = api.datasets.get("cases")!.examples[0] as {
+    example_id: string;
+    created_at: string;
+  };
+  expect(example.properties).toEqual({ name: "first", example_id: 42 });
+  expect(example.toJSON()).toEqual({
+    name: "first",
+    example_id,
+    created_at,
+  });
+  expect(Example.create({ name: "made here" }).toJSON().name).toBe("made here");
+});

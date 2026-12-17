@@ -85,6 +85,25 @@ export class Example {
     );
   }
 
+  /**
+   * Rebuild an example from a stored dataset row, whose columns arrive
+   * apart from the server metadata. Unlike `from`, every column stays a
+   * property, even one named `name` or `example_id`.
+   *
+   * @internal
+   */
+  static fromDatasetRow(row: {
+    example_id: string;
+    created_at?: string | null;
+    data?: Record<string, unknown> | null;
+  }): Example {
+    const data = row.data ?? {};
+    const name = typeof data.name === "string" ? data.name : null;
+    return new Example(row.example_id, row.created_at ?? "", name, {
+      ...data,
+    });
+  }
+
   /** Get a property by key. */
   get(key: string): unknown {
     return this._properties[key];
@@ -102,14 +121,13 @@ export class Example {
 
   /** Serialize to the API wire format. */
   toJSON(): ExampleDict {
+    // The example's own ID and timestamp win over a column of the same name.
     const result: Record<string, unknown> = {
+      ...this._properties,
       example_id: this.exampleId,
       created_at: this.createdAt,
-      name: this.name,
+      name: this.name ?? this._properties.name ?? null,
     };
-    for (const [key, value] of Object.entries(this._properties)) {
-      result[key] = value;
-    }
     // result satisfies ExampleDict structurally — example_id and created_at
     // are always present strings, plus arbitrary extra keys.
     return result as ExampleDict;
