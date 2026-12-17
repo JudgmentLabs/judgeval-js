@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import { JudgmentApiClient } from "../internal/api/client";
 import { DatasetFactory } from "./DatasetFactory";
-import { setS3ForTesting } from "./importer";
+import { setS3ForTesting } from "./tableUpload";
 
 /** The dataset and dataset object routes, and the storage bucket, in memory. */
 class FakeJudgment {
@@ -129,7 +129,7 @@ test("CSV file links are copied once and failures leave empty cells", async () =
       "fifth,5,\n",
   );
 
-  const result = await factory().importTable(join(dir, "cases.csv"), "cases", {
+  const result = await factory().uploadTable(join(dir, "cases.csv"), "cases", {
     fileColumns: ["image"],
   });
 
@@ -217,7 +217,7 @@ test("a Parquet table in S3 stores its inline column and its s3 links", async ()
     (bucket, key) => `${bucket}/${key}`,
   );
 
-  const result = await factory().importTable(
+  const result = await factory().uploadTable(
     "s3://bench/corpus.parquet",
     "corpus",
     {
@@ -266,7 +266,7 @@ test("an existing dataset is refused before any file is stored", async () => {
   writeFileSync(join(dir, "cases.jsonl"), '{"doc": "a.txt"}\n');
 
   await expect(
-    factory().importTable(join(dir, "cases.jsonl"), "cases", {
+    factory().uploadTable(join(dir, "cases.jsonl"), "cases", {
       fileColumns: ["doc"],
     }),
   ).rejects.toThrow("already exists");

@@ -631,11 +631,12 @@ test("a nested run's failure doesn't fail the run that recovered from it", async
 
 test("a span's end that arrives after its trace's still records its data", async () => {
   const p = judgmentTracingProcessor();
-  const tool = sdkSpan(
-    "tool",
-    null,
-    { type: "function", name: "get_weather", input: "Paris", output: "sunny" },
-  );
+  const tool = sdkSpan("tool", null, {
+    type: "function",
+    name: "get_weather",
+    input: "Paris",
+    output: "sunny",
+  });
   await p.onTraceStart(sdkTrace);
   await p.onSpanStart(tool);
   tool.endedAt = "2026-01-01T00:00:00.000Z";

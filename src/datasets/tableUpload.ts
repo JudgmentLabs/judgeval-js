@@ -1,5 +1,5 @@
 /**
- * Import a CSV, TSV, JSON, JSONL or Parquet table as a dataset.
+ * Upload a CSV, TSV, JSON, JSONL or Parquet table as a dataset.
  *
  * Columns named as file columns hold links (`s3://`, `https://` or a local
  * path); each linked file is read here, with the caller's own credentials,
@@ -25,7 +25,7 @@ export const DATASET_OBJECT_MAX_BYTES = 25 * 1024 * 1024;
 const TABLE_EXTENSIONS = [".csv", ".tsv", ".json", ".jsonl", ".parquet"];
 
 /** A cell whose file could not be stored; the cell is left null. */
-export interface ImportFailure {
+export interface UploadFailure {
   /** 1-based row number in the source table. */
   row: number;
   column: string;
@@ -34,16 +34,16 @@ export interface ImportFailure {
   error: string;
 }
 
-/** What {@link DatasetFactory.importTable} did. */
-export interface ImportResult {
+/** What {@link DatasetFactory.uploadTable} did. */
+export interface UploadResult {
   dataset: Dataset;
   rows: number;
   /** Distinct files stored; identical bytes are stored once. */
   files: number;
-  failures: ImportFailure[];
+  failures: UploadFailure[];
 }
 
-export interface ImportTableOptions {
+export interface UploadTableOptions {
   /**
    * Columns whose cells link to files: `s3://` (read with your AWS
    * credentials), `https://`, or a path relative to the table.
@@ -113,7 +113,7 @@ async function sourceBytes(source: string): Promise<Uint8Array> {
 }
 
 /**
- * Read a table into rows, as the web importer does. CSV and TSV cells are
+ * Read a table into rows, as the web upload does. CSV and TSV cells are
  * text, so each column is typed as a whole: numbers or booleans when every
  * filled cell reads as one, JSON when every filled cell is a JSON object or
  * array, otherwise strings. A row missing a column gets null there.
@@ -445,7 +445,7 @@ function inlineContent(value: unknown, filename: string): Content {
   };
 }
 
-// The import ----------------------------------------------------------------
+// The upload ----------------------------------------------------------------
 
 /**
  * A column's schema from its values: one scalar type, nullable when a value
@@ -472,7 +472,7 @@ function columnSchema(values: unknown[]): Record<string, unknown> {
 const isEmpty = (value: unknown) => value === null || value === "";
 
 /** Create a dataset from a table, storing the files its columns name. */
-export async function importTable(
+export async function uploadTable(
   factory: {
     list(): Promise<{ name: string }[] | null>;
     create(
@@ -484,8 +484,8 @@ export async function importTable(
   projectId: string,
   source: string,
   name: string,
-  options: ImportTableOptions = {},
-): Promise<ImportResult> {
+  options: UploadTableOptions = {},
+): Promise<UploadResult> {
   const {
     fileColumns = [],
     inlineFileColumns = [],
@@ -608,7 +608,7 @@ export async function importTable(
       files++;
   }
 
-  const failures: ImportFailure[] = [];
+  const failures: UploadFailure[] = [];
   for (const { index, column, key } of cells) {
     const result = results.get(key)!;
     if ("error" in result) {

@@ -58,7 +58,7 @@ Run test suites against the agent in this folder.
 Exit codes: 1 if a test case fails, 2 if the command could not do its job.
 Also: judgeval version
       judgeval keys claim CODE [--env-file .env]   Write the API key a claim code reserved to an env file
-      judgeval dataset import SOURCE --name NAME   Create a dataset from a table and the files it names (--help for options)`;
+      judgeval dataset upload SOURCE --name NAME   Create a dataset from a table and the files it names (--help for options)`;
 
 /** A mistake in how the command was called; shown with exit code 2. */
 class UsageError extends Error {}

@@ -1,11 +1,11 @@
-/** `judgeval dataset import`: create a dataset from a table and its files. */
+/** `judgeval dataset upload`: create a dataset from a table and its files. */
 
 // Not a named import: `parseArgs` is missing before Node 18.3.
 import * as util from "node:util";
 import { Judgeval } from "../Judgeval";
 import { loadConfig } from "../testing/runner";
 
-export const DATASET_USAGE = `Usage: judgeval dataset import SOURCE --name NAME [OPTIONS]
+export const DATASET_USAGE = `Usage: judgeval dataset upload SOURCE --name NAME [OPTIONS]
 
 Create a dataset from a .csv, .tsv, .json, .jsonl or .parquet table (a local
 path, s3:// URL or https:// URL), copying the files it names into Judgment.
@@ -46,7 +46,7 @@ export async function datasetCli(argv: string[]): Promise<number> {
     allowPositionals: true,
   });
   const [action, source] = positionals;
-  if (values.help || action !== "import" || !source) {
+  if (values.help || action !== "upload" || !source) {
     console.log(DATASET_USAGE);
     return values.help ? 0 : 2;
   }
@@ -60,7 +60,7 @@ export async function datasetCli(argv: string[]): Promise<number> {
   // A missing file, a bad table or a refused request: the message is what
   // the user needs, not a stack.
   const result = await client.datasets
-    .importTable(source, values.name, {
+    .uploadTable(source, values.name, {
       fileColumns: values["file-column"],
       inlineFileColumns: values["inline-file-column"],
       nameColumn: values["name-column"],

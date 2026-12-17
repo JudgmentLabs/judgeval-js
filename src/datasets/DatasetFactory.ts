@@ -6,11 +6,11 @@ import { Example, type ExampleDict } from "../data/Example";
 import { Logger } from "../utils/logger";
 import { Dataset } from "./Dataset";
 import {
-  type ImportResult,
-  type ImportTableOptions,
-  importTable,
+  type UploadResult,
+  type UploadTableOptions,
+  uploadTable,
   uploadDatasetObject,
-} from "./importer";
+} from "./tableUpload";
 import {
   type DatasetSchema,
   inferSchemaFromExamples,
@@ -187,7 +187,7 @@ export class DatasetFactory {
    * Create a dataset from a CSV, TSV, JSON, JSONL or Parquet table.
    *
    * Each row becomes an example, with column types inferred as the web
-   * importer infers them. Files the table names are copied into Judgment:
+   * upload infers them. Files the table names are copied into Judgment:
    * nothing in the dataset points back at their source, so later changes to
    * the source change nothing. Parquet needs the `hyparquet` and
    * `hyparquet-compressors` packages, and `s3://` links `@aws-sdk/client-s3`.
@@ -199,21 +199,21 @@ export class DatasetFactory {
    *
    * @example
    * ```typescript
-   * const result = await client.datasets.importTable(
+   * const result = await client.datasets.uploadTable(
    *   "s3://bench/corpus.parquet",
    *   "corpus",
    *   { inlineFileColumns: ["trajectory"], nameColumn: "sample_id" },
    * );
    * ```
    */
-  importTable(
+  uploadTable(
     source: string,
     name: string,
-    options: ImportTableOptions = {},
-  ): Promise<ImportResult | null> {
+    options: UploadTableOptions = {},
+  ): Promise<UploadResult | null> {
     const projectId = this._expectProjectId();
     if (!projectId) return Promise.resolve(null);
-    return importTable(this, this._client, projectId, source, name, options);
+    return uploadTable(this, this._client, projectId, source, name, options);
   }
 
   /**
