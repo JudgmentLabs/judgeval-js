@@ -99,6 +99,31 @@ class FakeJudgment {
       this.datasets.set(body.name, { schema: body.schema, examples: [] });
       return Response.json({ dataset_id: body.name });
     }
+    const page = /datasets\/([^/]+)\/page$/.exec(path);
+    if (page) {
+      const name = decodeURIComponent(page[1]);
+      const stored = this.datasets.get(name);
+      if (!stored) return new Response("not found", { status: 404 });
+      const limit = Number(url.searchParams.get("limit"));
+      const after = url.searchParams.get("cursor_example_id");
+      const start = after
+        ? stored.examples.findIndex((e) => e.example_id === after) + 1
+        : 0;
+      const entries = stored.examples.slice(start, start + limit);
+      const hasMore = start + limit < stored.examples.length;
+      const last = entries[entries.length - 1];
+      return Response.json({
+        dataset: { dataset_id: `${name}-id`, name, creator_id: null },
+        entries: entries.map((example) => ({ example })),
+        metadata: {
+          hasMore,
+          nextCursor:
+            hasMore && last
+              ? { created_at: "t", example_id: last.example_id }
+              : null,
+        },
+      });
+    }
     const dataset = /datasets\/([^/]+)$/.exec(path);
     if (dataset && request.method === "GET") {
       return Response.json({
@@ -353,4 +378,49 @@ test("columns named like row metadata survive readback without replacing it", as
   });
   expect(Example.create({ name: "made here" }).toJSON().name).toBe("made here");
   expect(Example.create({ name: 42 }).toJSON().name).toBeNull();
+});
+
+test("a rows column stores the ids of the rows its keys name in another dataset", async () => {
+  api.datasets.set("corpus", {
+    schema: {},
+    examples: Array.from({ length: 150 }, (_, i) => ({
+      example_id: `ex-${i}`,
+      data: { sample_id: `s${i}` },
+    })),
+  });
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(
+    join(dir, "questions.jsonl"),
+    '{"q": "a", "gold": ["s1", "s149"]}\n' +
+      '{"q": "b", "gold": "s7"}\n' +
+      '{"q": "c", "gold": null}\n',
+  );
+  const rowColumns = { gold: { dataset: "corpus", keyColumn: "sample_id" } };
+
+  await factory().uploadTable(join(dir, "questions.jsonl"), "questions", {
+    rowColumns,
+  });
+
+  expect(api.datasets.get("questions")!.schema).toEqual({
+    type: "object",
+    properties: {
+      q: { type: "string" },
+      gold: { type: "dataset_rows", dataset_id: "corpus-id", nullable: true },
+    },
+  });
+  expect(api.rows("questions")).toEqual([
+    { q: "a", gold: ["ex-1", "ex-149"] },
+    { q: "b", gold: ["ex-7"] },
+    { q: "c", gold: null },
+  ]);
+  writeFileSync(join(dir, "bad.jsonl"), '{"q": "d", "gold": "s999"}\n');
+  await expect(
+    factory().uploadTable(join(dir, "bad.jsonl"), "bad", { rowColumns }),
+  ).rejects.toThrow("'s999' in column 'gold' names no row");
+  await expect(
+    factory().uploadTable(join(dir, "bad.jsonl"), "bad", {
+      rowColumns: { gold: { dataset: "missing", keyColumn: "sample_id" } },
+    }),
+  ).rejects.toThrow("Dataset 'missing' was not found.");
+  expect(api.datasets.has("bad")).toBe(false);
 });
