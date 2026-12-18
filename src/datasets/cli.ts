@@ -20,13 +20,15 @@ Judgment never reads your buckets, and the dataset keeps no link to them.
   --rows-column COL=DATASET:KEY
                                Store column COL as links to rows of dataset DATASET in this project,
                                matching each key in COL to the row whose KEY column holds it; repeat for each
+  --conversation-column COLUMN A column of agent trajectories (ATIF), each frozen as a conversation that
+                               opens in the conversation view; at most one
   --name-column COLUMN         A column whose value names each row's inline files, such as sample_id for <sample_id>.json
   --no-source-columns          Do not keep each file column's original link in a <column>_source column
   --overwrite                  Replace a dataset of the same name
-  --concurrency N              How many files to read and store at a time (default 8)
+  --concurrency N              How many files and conversations to store at a time (default 8)
 
-Exit codes: 1 if some files could not be stored (their cells are left empty
-and listed), 2 if the dataset could not be created.`;
+Exit codes: 1 if some files or conversations could not be stored (their cells
+are left empty and listed), 2 if the dataset could not be created.`;
 
 /** A mistake in how the command was called; shown with exit code 2. */
 export class DatasetUsageError extends Error {}
@@ -41,6 +43,7 @@ export async function datasetCli(argv: string[]): Promise<number> {
       "file-column": { type: "string", short: "f", multiple: true },
       "inline-file-column": { type: "string", multiple: true },
       "rows-column": { type: "string", multiple: true },
+      "conversation-column": { type: "string", multiple: true },
       "name-column": { type: "string" },
       "no-source-columns": { type: "boolean" },
       overwrite: { type: "boolean" },
@@ -85,6 +88,7 @@ export async function datasetCli(argv: string[]): Promise<number> {
       fileColumns: values["file-column"],
       inlineFileColumns: values["inline-file-column"],
       rowColumns,
+      conversationColumns: values["conversation-column"],
       nameColumn: values["name-column"],
       sourceColumns: !values["no-source-columns"],
       overwrite: values.overwrite,
@@ -96,8 +100,11 @@ export async function datasetCli(argv: string[]): Promise<number> {
   if (!result) {
     throw new DatasetUsageError(`Project '${projectName}' was not found.`);
   }
+  const stored = values["conversation-column"]?.length
+    ? `${result.files} files and ${result.conversations} conversations`
+    : `${result.files} files`;
   console.log(
-    `Created dataset '${values.name}': ${result.rows} rows, ${result.files} files stored.`,
+    `Created dataset '${values.name}': ${result.rows} rows, ${stored} stored.`,
   );
   for (const failure of result.failures) {
     console.error(
@@ -106,7 +113,7 @@ export async function datasetCli(argv: string[]): Promise<number> {
   }
   if (result.failures.length === 0) return 0;
   console.error(
-    `${result.failures.length} file(s) could not be stored; their cells are empty.`,
+    `${result.failures.length} cell(s) could not be stored; they are empty.`,
   );
   return 1;
 }
