@@ -2037,6 +2037,90 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Create dataset draft
+     * @description Start an empty draft for the dataset under a draft_id the caller generates (a UUID). Add to, publish and discard it by that ID, so a multi-part upload only changes its own draft. Retrying with the same draft_id succeeds; returns 409 when the dataset already has a draft with another ID, which DELETE .../draft discards if it was abandoned.
+     */
+    post: operations["postV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraft"];
+    /**
+     * Discard any dataset draft
+     * @description Delete the dataset's draft whatever its ID, for example one left by an upload that was killed and now blocks new drafts with 409. Its examples join no version; an upload still adding to it fails with 404. Returns whether there was a draft.
+     */
+    delete: operations["deleteV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraft"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/{draftId}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Discard dataset draft
+     * @description Delete the dataset's draft with this ID so its examples join no version. Returns whether there was such a draft.
+     */
+    delete: operations["deleteV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraftByDraftId"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/{draftId}/examples": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Add examples to dataset draft
+     * @description Add examples to the dataset's draft. They are validated now but join no version until the draft is published, so a large upload sent in several requests becomes one version. Returns 404 when the dataset has no draft with this ID, for example because it was published or discarded.
+     */
+    post: operations["postV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraftByDraftIdExamples"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/{draftId}/publish": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Publish dataset draft
+     * @description Add every example in the dataset's draft as one new, immutable dataset version and delete the draft. Returns 404 when the dataset has no draft with this ID, and 422 when the draft has no examples.
+     */
+    post: operations["postV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraftByDraftIdPublish"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3644,6 +3728,19 @@ export interface components {
     PublicSqlSchemaResponse: {
       /** @description The virtual SQL catalog in Markdown. */
       schema: string;
+    };
+    AddDatasetDraftExamplesResponse: {
+      example_ids: string[];
+    };
+    PublishDatasetDraftResponse: {
+      version: number;
+    };
+    DiscardDatasetDraftResponse: {
+      discarded: boolean;
+    };
+    DatasetDraft: {
+      /** Format: uuid */
+      draft_id: string;
     };
   };
   responses: never;
@@ -12927,6 +13024,257 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PublicJqlErrorResponse"];
+        };
+      };
+    };
+  };
+  postV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraft: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+        /** @example YOUR_DATASET_IDENTIFIER */
+        datasetIdentifier: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DatasetDraft"];
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DatasetDraft"];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+    };
+  };
+  deleteV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraft: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+        /** @example YOUR_DATASET_IDENTIFIER */
+        datasetIdentifier: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DiscardDatasetDraftResponse"];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+    };
+  };
+  deleteV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraftByDraftId: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+        /** @example YOUR_DATASET_IDENTIFIER */
+        datasetIdentifier: string;
+        /** @example YOUR_DRAFT_ID */
+        draftId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DiscardDatasetDraftResponse"];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+    };
+  };
+  postV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraftByDraftIdExamples: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+        /** @example YOUR_DATASET_IDENTIFIER */
+        datasetIdentifier: string;
+        /** @example YOUR_DRAFT_ID */
+        draftId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["InsertOfflineDatasetExamplesRequest"];
+      };
+    };
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AddDatasetDraftExamplesResponse"];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+    };
+  };
+  postV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraftByDraftIdPublish: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+        /** @example YOUR_DATASET_IDENTIFIER */
+        datasetIdentifier: string;
+        /** @example YOUR_DRAFT_ID */
+        draftId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PublishDatasetDraftResponse"];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
         };
       };
     };

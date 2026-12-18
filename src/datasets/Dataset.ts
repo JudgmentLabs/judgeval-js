@@ -41,7 +41,9 @@ export class Dataset {
   }
 
   /**
-   * Upload examples to this dataset in batches.
+   * Upload examples to this dataset as one new version, in batches. When they
+   * take more than one batch, the batches go to the dataset's draft, which is
+   * published once every batch is in, so a failed upload adds no version.
    *
    * @param examples - The examples to upload.
    * @param batchSize - Number of examples per batch request. Defaults to 100.
@@ -50,24 +52,84 @@ export class Dataset {
     examples: Example[],
     batchSize: number = 100,
   ): Promise<void> {
-    if (!this._client) return;
+    const client = this._client;
+    if (!client || examples.length === 0) return;
 
+    const batches: { examples: Record<string, unknown>[] }[] = [];
     for (let i = 0; i < examples.length; i += batchSize) {
-      const batch = examples.slice(i, i + batchSize);
-      await this._client.postV1projectsDatasetsByDatasetIdentifierExamples(
+      batches.push({
+        // Columns nest under `data`, so a column may have any name, even
+        // one the server reads at the top level such as `name`.
+        examples: examples.slice(i, i + batchSize).map((e) => ({
+          example_id: e.exampleId,
+          created_at: e.createdAt,
+          data: e.properties,
+        })),
+      });
+    }
+    if (batches.length === 1) {
+      await client.postV1projectsDatasetsByDatasetIdentifierExamples(
         this.projectId,
         this.name,
-        {
-          // Columns nest under `data`, so a column may have any name, even
-          // one the server reads at the top level such as `name`.
-          examples: batch.map((e) => ({
-            example_id: e.exampleId,
-            created_at: e.createdAt,
-            data: e.properties,
-          })),
-        },
+        batches[0],
       );
+      return;
     }
+
+    // Publish and discard name this upload's draft, so they never touch
+    // another; a retried create finds the same draft.
+    const draftId = crypto.randomUUID();
+    try {
+      // Inside the try: a create whose response was lost still made a draft.
+      await client.postV1projectsDatasetsByDatasetIdentifierDraft(
+        this.projectId,
+        this.name,
+        { draft_id: draftId },
+      );
+      for (const batch of batches) {
+        await client.postV1projectsDatasetsByDatasetIdentifierDraftExamples(
+          this.projectId,
+          this.name,
+          draftId,
+          batch,
+        );
+      }
+      await client.postV1projectsDatasetsByDatasetIdentifierDraftPublish(
+        this.projectId,
+        this.name,
+        draftId,
+      );
+    } catch (error) {
+      await client
+        .deleteV1projectsDatasetsByDatasetIdentifierDraftByDraftId(
+          this.projectId,
+          this.name,
+          draftId,
+        )
+        .catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /**
+   * Discard the dataset's unpublished draft, whoever started it.
+   *
+   * An upload that was killed before it could clean up leaves its draft
+   * open, and later multi-batch uploads to the dataset fail with 409 until it
+   * is gone. Only call this when no other upload is running: one that is
+   * fails.
+   *
+   * @returns Whether the dataset had a draft.
+   */
+  async discardDraft(): Promise<boolean> {
+    const client = this._client;
+    if (!client) return false;
+    const { discarded } =
+      await client.deleteV1projectsDatasetsByDatasetIdentifierDraft(
+        this.projectId,
+        this.name,
+      );
+    return discarded;
   }
 
   /**
