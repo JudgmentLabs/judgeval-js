@@ -82,6 +82,18 @@ export class JudgmentApiClient {
     );
   }
 
+  postV1projectsDatasetsByDatasetIdentifierDraft(
+    projectId: string,
+    datasetIdentifier: string,
+  ) {
+    return ok(
+      this.api.POST(
+        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft",
+        { params: { path: { projectId, datasetIdentifier } } },
+      ),
+    );
+  }
+
   postV1projectsDatasetsByDatasetIdentifierDraftExamples(
     projectId: string,
     datasetIdentifier: string,

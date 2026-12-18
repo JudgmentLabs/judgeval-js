@@ -149,6 +149,13 @@ class FakeJudgment {
     if (draft) {
       const name = decodeURIComponent(draft[1]);
       const staged = this.drafts.get(name) ?? [];
+      if (draft[2] === undefined && request.method === "POST") {
+        if (this.drafts.has(name)) {
+          return new Response("draft exists", { status: 409 });
+        }
+        this.drafts.set(name, []);
+        return Response.json({ created: true });
+      }
       if (draft[2] === "/examples") {
         this.drafts.set(name, [...staged, ...body.examples]);
         return Response.json({ example_ids: [] });
@@ -289,6 +296,25 @@ test("a table larger than one batch is added as one version", async () => {
     versions: api.datasets.get("cases")!.versions,
     drafts: api.drafts.size,
   }).toEqual({ rows: ["a", "b", "c", "d", "e"], versions: 2, drafts: 0 });
+});
+
+test("an upload leaves a draft someone else started alone", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(join(dir, "cases.csv"), "name\na\nb\nc\n");
+  const theirs = [{ data: { name: "theirs" } }];
+  api.drafts.set("cases", theirs);
+
+  const upload = factory().uploadTable(join(dir, "cases.csv"), "cases", {
+    batchSize: 2,
+  });
+
+  expect(
+    await upload.then(
+      () => "added",
+      () => "refused",
+    ),
+  ).toBe("refused");
+  expect(api.drafts.get("cases")).toEqual(theirs);
 });
 
 test("a Parquet table in S3 stores its inline column and its s3 links", async () => {

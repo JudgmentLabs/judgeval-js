@@ -2046,7 +2046,11 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    post?: never;
+    /**
+     * Create dataset draft
+     * @description Start an empty draft for the dataset, so a multi-part upload publishes or discards only the examples it adds. Returns 409 when the dataset already has a draft.
+     */
+    post: operations["postV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraft"];
     /**
      * Discard dataset draft
      * @description Delete the dataset's draft so its examples join no version. Returns whether there was a draft.
@@ -3713,6 +3717,9 @@ export interface components {
     };
     DiscardDatasetDraftResponse: {
       discarded: boolean;
+    };
+    CreateDatasetDraftResponse: {
+      created: boolean;
     };
   };
   responses: never;
@@ -12996,6 +13003,59 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PublicJqlErrorResponse"];
+        };
+      };
+    };
+  };
+  postV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraft: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+        /** @example YOUR_DATASET_IDENTIFIER */
+        datasetIdentifier: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CreateDatasetDraftResponse"];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+      /** @description Response for status 409 */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
         };
       };
     };

@@ -76,6 +76,12 @@ export class Dataset {
       return;
     }
 
+    // Owning a new draft means publish and discard below touch only this
+    // upload's examples; this fails when the dataset already has a draft.
+    await client.postV1projectsDatasetsByDatasetIdentifierDraft(
+      this.projectId,
+      this.name,
+    );
     try {
       for (const batch of batches) {
         await client.postV1projectsDatasetsByDatasetIdentifierDraftExamples(
