@@ -39,7 +39,7 @@ class FakeJudgment {
     string,
     { schema: unknown; examples: Record<string, unknown>[]; versions: number }
   >();
-  drafts = new Map<string, Record<string, unknown>[]>();
+  drafts = new Map<string, { id: string; rows: Record<string, unknown>[] }>();
   snapshots = new Map<string, unknown>();
 
   constructor(
@@ -71,6 +71,7 @@ class FakeJudgment {
       size_bytes: number;
       examples: Record<string, unknown>[];
       conversation_id: string;
+      draft_id: string;
     };
     if (path === "/v1/projects/p1/conversation-snapshots") {
       this.snapshots.set(body.conversation_id, body);
@@ -146,25 +147,32 @@ class FakeJudgment {
       });
     }
     const draft =
-      /datasets\/([^/]+)\/draft(?:\/[^/]+)?(\/examples|\/publish)?$/.exec(path);
+      /datasets\/([^/]+)\/draft(?:\/([^/]+))?(\/examples|\/publish)?$/.exec(
+        path,
+      );
     if (draft) {
       const name = decodeURIComponent(draft[1]);
-      const staged = this.drafts.get(name) ?? [];
-      if (path.endsWith("/draft")) {
-        if (this.drafts.has(name)) {
+      const open = this.drafts.get(name);
+      if (!draft[2]) {
+        if (open && open.id !== body.draft_id) {
           return new Response("draft exists", { status: 409 });
         }
-        this.drafts.set(name, []);
+        this.drafts.set(name, open ?? { id: body.draft_id, rows: [] });
         return Response.json(body);
       }
-      if (draft[2] === "/examples") {
-        this.drafts.set(name, [...staged, ...body.examples]);
+      if (open?.id !== draft[2]) {
+        return draft[3]
+          ? new Response("no draft", { status: 404 })
+          : Response.json({ discarded: false });
+      }
+      if (draft[3] === "/examples") {
+        open.rows.push(...body.examples);
         return Response.json({ example_ids: [] });
       }
       this.drafts.delete(name);
-      if (draft[2] === "/publish") {
+      if (draft[3] === "/publish") {
         const stored = this.datasets.get(name)!;
-        stored.examples.push(...staged);
+        stored.examples.push(...open.rows);
         stored.versions += 1;
         return Response.json({ version: stored.versions });
       }
@@ -302,7 +310,10 @@ test("a table larger than one batch is added as one version", async () => {
 test("an upload leaves a draft someone else started alone", async () => {
   const dir = mkdtempSync(join(tmpdir(), "import-"));
   writeFileSync(join(dir, "cases.csv"), "name\na\nb\nc\n");
-  const theirs = [{ data: { name: "theirs" } }];
+  const theirs = {
+    id: crypto.randomUUID(),
+    rows: [{ data: { name: "theirs" } }],
+  };
   api.drafts.set("cases", theirs);
 
   const upload = factory().uploadTable(join(dir, "cases.csv"), "cases", {

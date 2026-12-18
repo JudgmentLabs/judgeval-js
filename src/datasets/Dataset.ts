@@ -79,12 +79,13 @@ export class Dataset {
     // Publish and discard name this upload's draft, so they never touch
     // another; a retried create finds the same draft.
     const draftId = crypto.randomUUID();
-    await client.postV1projectsDatasetsByDatasetIdentifierDraft(
-      this.projectId,
-      this.name,
-      { draft_id: draftId },
-    );
     try {
+      // Inside the try: a create whose response was lost still made a draft.
+      await client.postV1projectsDatasetsByDatasetIdentifierDraft(
+        this.projectId,
+        this.name,
+        { draft_id: draftId },
+      );
       for (const batch of batches) {
         await client.postV1projectsDatasetsByDatasetIdentifierDraftExamples(
           this.projectId,
