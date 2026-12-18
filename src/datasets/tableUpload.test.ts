@@ -39,6 +39,7 @@ class FakeJudgment {
     string,
     { schema: unknown; examples: Record<string, unknown>[] }
   >();
+  snapshots = new Map<string, unknown>();
 
   constructor(
     existing: string[] = [],
@@ -67,7 +68,14 @@ class FakeJudgment {
       content_type: string;
       size_bytes: number;
       examples: Record<string, unknown>[];
+      conversation_id: string;
     };
+    if (path === "/v1/projects/p1/conversation-snapshots") {
+      this.snapshots.set(body.conversation_id, body);
+      return Response.json({
+        object: { id: crypto.randomUUID(), kind: "conversation_snapshot" },
+      });
+    }
     if (path === "/v1/projects/p1/dataset-objects/uploads") {
       if (!this.uploadsEnabled) {
         return new Response("not found", { status: 404 });
@@ -437,4 +445,140 @@ test("a rows column stores the ids of the rows its keys name in another dataset"
       overwrite: true,
     }),
   ).rejects.toThrow("the dataset this upload replaces");
+});
+
+test("ATIF trajectories become conversation snapshots", async () => {
+  const trajectory = {
+    schema_version: "ATIF-v1.2",
+    agent: {
+      name: "claw",
+      model_name: "m1",
+      tool_definitions: [
+        { name: "exec", description: null, parameters: { type: "object" } },
+      ],
+    },
+    steps: [
+      // No timestamp before the first one: placed just before it.
+      { step_id: 1, source: "user", message: "Find the file" },
+      {
+        step_id: 2,
+        timestamp: "2026-05-25T11:50:20.000Z",
+        source: "agent",
+        message: "",
+        reasoning_content: "List it first",
+        tool_calls: [
+          {
+            tool_call_id: "c1",
+            function_name: "exec",
+            arguments: { command: "ls" },
+          },
+        ],
+        observation: { results: [{ source_call_id: "c1", content: "a.md" }] },
+        metrics: { prompt_tokens: 10, cached_tokens: 4 },
+      },
+      // No timestamp: placed just after the step before.
+      { step_id: 3, source: "agent", model_name: "m2", message: "It is a.md" },
+    ],
+  };
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(
+    join(dir, "corpus.jsonl"),
+    [
+      { sample_id: "t1", trajectory: JSON.stringify(trajectory) },
+      {
+        sample_id: "t2",
+        trajectory: { schema_version: "ATIF-v1.2", steps: [] },
+      },
+      { sample_id: "t3", trajectory: { steps: [] } },
+      { sample_id: "t4", trajectory: null },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n"),
+  );
+
+  const result = await factory().uploadTable(
+    join(dir, "corpus.jsonl"),
+    "corpus",
+    { conversationColumns: ["trajectory"] },
+  );
+
+  expect([result!.conversations, result!.files]).toEqual([1, 0]);
+  expect(result!.failures).toEqual([
+    {
+      row: 3,
+      column: "trajectory",
+      source: "trajectory",
+      error: "Not an ATIF trajectory (no ATIF schema_version)",
+    },
+  ]);
+  expect(api.datasets.get("corpus")!.schema).toEqual({
+    type: "object",
+    properties: {
+      sample_id: { type: "string" },
+      trajectory: { type: "conversation", nullable: true },
+    },
+  });
+  const [conversationId] = api.snapshots.keys();
+  // The Python SDK derives the same id from the same trajectory.
+  expect(conversationId).toBe("atif-be36197e26bfd99cdbc4724391bfee13");
+  expect(api.rows("corpus").map((row) => row.trajectory)).toEqual([
+    conversationId,
+    null,
+    null,
+    null,
+  ]);
+  const tools = [{ name: "exec", parameters: { type: "object" } }];
+  expect(api.snapshots.get(conversationId)).toEqual({
+    conversation_id: conversationId,
+    items: [
+      {
+        type: "message",
+        role: "user",
+        content: [{ type: "text", text: "Find the file" }],
+      },
+      { type: "reasoning", text: "List it first" },
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "" }],
+      },
+      {
+        type: "tool_call",
+        name: "exec",
+        arguments: { command: "ls" },
+        call_id: "c1",
+      },
+      {
+        type: "tool_result",
+        output: [{ type: "text", text: "a.md" }],
+        call_id: "c1",
+      },
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "It is a.md" }],
+      },
+    ],
+    calls: [
+      {
+        call: {
+          metadata: { atif_step_id: 2 },
+          model: "m1",
+          tools,
+          usage: { cache_read_input_tokens: 4, non_cached_input_tokens: 6 },
+        },
+        input: [0],
+        output: [1, 2, 3],
+        started_at: "2026-05-25T11:50:19.999Z",
+        observed_at: "2026-05-25T11:50:20.000Z",
+      },
+      {
+        call: { metadata: { atif_step_id: 3 }, model: "m2", tools },
+        input: [0, 1, 2, 3, 4],
+        output: [5],
+        started_at: "2026-05-25T11:50:20.000Z",
+        observed_at: "2026-05-25T11:50:20.001Z",
+      },
+    ],
+  });
 });

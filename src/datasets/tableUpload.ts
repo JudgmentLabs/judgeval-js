@@ -7,7 +7,10 @@
  * object's id. Columns named as inline file columns hold the content itself,
  * such as a JSON trajectory, which is stored as one file per cell so rows
  * stay small. Judgment never reads the caller's buckets, and the dataset
- * keeps no link to them.
+ * keeps no link to them. Columns named as row columns hold keys of rows in
+ * another dataset of the project and become references to those rows.
+ * Columns named as conversation columns hold agent trajectories (ATIF), each
+ * frozen as a conversation snapshot that opens in the conversation view.
  */
 
 import { createHash } from "node:crypto";
@@ -16,6 +19,7 @@ import { basename, dirname, extname, posix, resolve } from "node:path";
 import { Example } from "../data/Example";
 import { HttpError, type JudgmentApiClient } from "../internal/api/client";
 import { pLimit } from "../utils/p-limit";
+import { atifSnapshot, isAtif } from "./atif";
 import type { Dataset } from "./Dataset";
 import type { DatasetSchema } from "./schema";
 
@@ -27,12 +31,12 @@ const HTTP_TIMEOUT_MS = 60_000;
 
 const TABLE_EXTENSIONS = [".csv", ".tsv", ".json", ".jsonl", ".parquet"];
 
-/** A cell whose file could not be stored; the cell is left null. */
+/** A cell whose file or conversation could not be stored; the cell is left null. */
 export interface UploadFailure {
   /** 1-based row number in the source table. */
   row: number;
   column: string;
-  /** The link, or "inline value". */
+  /** The link, "inline value" or "trajectory". */
   source: string;
   error: string;
 }
@@ -44,6 +48,8 @@ export interface UploadResult {
   /** Distinct files stored; identical bytes are stored once. */
   files: number;
   failures: UploadFailure[];
+  /** Trajectories stored as conversation snapshots. */
+  conversations: number;
 }
 
 export interface UploadTableOptions {
@@ -62,13 +68,21 @@ export interface UploadTableOptions {
    * matching rows' ids.
    */
   rowColumns?: Record<string, { dataset: string; keyColumn: string }>;
+  /**
+   * A column whose cells hold agent trajectories in ATIF, as JSON text or
+   * objects. Each is frozen as a conversation snapshot, and the cell holds
+   * its conversation id, so it opens in the conversation view. A dataset has
+   * at most one such column; a trajectory with no steps leaves its cell
+   * empty.
+   */
+  conversationColumns?: string[];
   /** A column whose value names each row's inline files, such as `sample_id`. */
   nameColumn?: string;
   /** Keep each file column's original link in a `<column>_source` column. Defaults to true. */
   sourceColumns?: boolean;
   /** Replace a dataset of the same name. */
   overwrite?: boolean;
-  /** How many files to read and store at a time. Defaults to 8. */
+  /** How many files and conversations to store at a time. Defaults to 8. */
   concurrency?: number;
   /** Examples per insert request. Defaults to 100. */
   batchSize?: number;
@@ -136,6 +150,39 @@ export async function uploadDatasetObject(
     { filename },
   );
   return object;
+}
+
+/**
+ * Store a trajectory cell as a conversation snapshot and return its
+ * conversation id, or null for a trajectory with no steps.
+ */
+async function snapshotConversation(
+  client: JudgmentApiClient,
+  projectId: string,
+  value: unknown,
+): Promise<string | null> {
+  const trajectory =
+    typeof value === "string" ? (JSON.parse(value) as unknown) : value;
+  if (!isAtif(trajectory)) {
+    throw new Error("Not an ATIF trajectory (no ATIF schema_version)");
+  }
+  const snapshot = atifSnapshot(trajectory);
+  if (!snapshot) return null;
+  await client
+    .postV1projectsConversationSnapshots(projectId, snapshot)
+    .catch((error: unknown) => {
+      // Like starting a file upload, these refusals apply to every cell.
+      if (
+        error instanceof HttpError &&
+        [401, 403, 404].includes(error.status)
+      ) {
+        throw new DatasetUploadsUnavailableError(
+          `Judgment refused conversation snapshots (HTTP ${error.status}): check the API key, and that dataset files are enabled for this organization.`,
+        );
+      }
+      throw error;
+    });
+  return snapshot.conversation_id;
 }
 
 // Reading the source table ------------------------------------------------
@@ -692,6 +739,7 @@ export async function uploadTable(
     fileColumns = [],
     inlineFileColumns = [],
     rowColumns: rowColumnOptions = {},
+    conversationColumns = [],
     nameColumn,
     sourceColumns = true,
     overwrite = false,
@@ -713,6 +761,7 @@ export async function uploadTable(
     ...fileColumns,
     ...inlineFileColumns,
     ...rowColumns.keys(),
+    ...conversationColumns,
     ...(nameColumn ? [nameColumn] : []),
   ]) {
     if (!columns.includes(column)) {
@@ -730,6 +779,20 @@ export async function uploadTable(
   );
   if (fileAndRows) {
     throw new Error(`'${fileAndRows}' cannot be both a file and a row column.`);
+  }
+  if (new Set(conversationColumns).size > 1) {
+    throw new Error("A dataset may have only one conversation column.");
+  }
+  const conversationAndOther = conversationColumns.find(
+    (column) =>
+      fileColumns.includes(column) ||
+      inlineFileColumns.includes(column) ||
+      rowColumns.has(column),
+  );
+  if (conversationAndOther) {
+    throw new Error(
+      `'${conversationAndOther}' cannot be both a conversation column and a file or row column.`,
+    );
   }
   const sourceNames = new Map(
     sourceColumns ? fileColumns.map((c) => [c, `${c}_source`]) : [],
@@ -778,9 +841,21 @@ export async function uploadTable(
       : `row-${index + 1}`,
   );
 
-  // One job per distinct link, and one per inline cell. Each resolves to the
-  // stored object's id; identical bytes share one stored object.
-  const jobs = new Map<string, () => Promise<Content>>();
+  const bySha256 = new Map<string, Promise<string>>();
+  const store = (content: Content) => {
+    const digest = createHash("sha256").update(content.data).digest("hex");
+    let id = bySha256.get(digest);
+    if (!id) {
+      id = uploadDatasetObject(client, projectId, content).then((o) => o.id);
+      bySha256.set(digest, id);
+    }
+    return id;
+  };
+
+  // One job per distinct link, one per inline cell and one per trajectory.
+  // Each resolves to the stored object's or conversation's id; identical
+  // bytes share one stored object.
+  const jobs = new Map<string, () => Promise<string | null>>();
   const cells: { index: number; column: string; key: string }[] = [];
   rows.forEach((row, index) => {
     for (const column of fileColumns) {
@@ -794,7 +869,9 @@ export async function uploadTable(
         continue;
       }
       const key = `link:${String(link)}`;
-      if (!jobs.has(key)) jobs.set(key, () => readLink(String(link), source));
+      if (!jobs.has(key)) {
+        jobs.set(key, () => readLink(String(link), source).then(store));
+      }
       cells.push({ index, column, key });
     }
     for (const column of inlineFileColumns) {
@@ -808,32 +885,32 @@ export async function uploadTable(
         inlineFileColumns.length === 1
           ? labels[index]
           : `${labels[index]}-${column}`;
-      jobs.set(key, () => Promise.resolve(inlineContent(value, filename)));
+      jobs.set(key, () => store(inlineContent(value, filename)));
+      cells.push({ index, column, key });
+    }
+    for (const column of conversationColumns) {
+      const value = row[column];
+      if (isEmpty(value)) {
+        row[column] = null;
+        continue;
+      }
+      const key = `conversation:${index}:${column}`;
+      jobs.set(key, () => snapshotConversation(client, projectId, value));
       cells.push({ index, column, key });
     }
   });
 
-  const bySha256 = new Map<string, Promise<string>>();
-  const store = (content: Content) => {
-    const digest = createHash("sha256").update(content.data).digest("hex");
-    let id = bySha256.get(digest);
-    if (!id) {
-      id = uploadDatasetObject(client, projectId, content).then((o) => o.id);
-      bySha256.set(digest, id);
-    }
-    return id;
-  };
   const limit = pLimit(concurrency);
-  const results = new Map<string, { id: string } | { error: string }>();
+  const results = new Map<string, { id: string | null } | { error: string }>();
   // An error every file would hit the same way: stop before any dataset is
   // created.
   let fatal: Error | undefined;
   await Promise.all(
-    [...jobs].map(([key, read]) =>
+    [...jobs].map(([key, job]) =>
       limit(async () => {
         if (fatal) return;
         try {
-          results.set(key, { id: await store(await read()) });
+          results.set(key, { id: await job() });
         } catch (error) {
           if (
             error instanceof DatasetUploadsUnavailableError ||
@@ -868,7 +945,11 @@ export async function uploadTable(
       failures.push({
         row: index + 1,
         column,
-        source: key.startsWith("link:") ? key.slice(5) : "inline value",
+        source: key.startsWith("link:")
+          ? key.slice(5)
+          : key.startsWith("inline:")
+            ? "inline value"
+            : "trajectory",
         error: result.error,
       });
       rows[index][column] = null;
@@ -887,12 +968,15 @@ export async function uploadTable(
       const values = rows.map((row) => row[column]);
       const rowSchema = rowSchemas.get(column);
       if (rowSchema) return [column, rowSchema];
-      if (!fileSet.has(column)) return [column, columnSchema(values)];
+      const type = fileSet.has(column)
+        ? "file"
+        : conversationColumns.includes(column)
+          ? "conversation"
+          : undefined;
+      if (!type) return [column, columnSchema(values)];
       return [
         column,
-        values.includes(null)
-          ? { type: "file", nullable: true }
-          : { type: "file" },
+        values.includes(null) ? { type, nullable: true } : { type },
       ];
     }),
   );
@@ -906,5 +990,14 @@ export async function uploadTable(
     batchSize,
   });
   if (!dataset) throw new Error("The project was not found.");
-  return { dataset, rows: rows.length, files, failures };
+  const conversations = cells.filter(({ key }) => {
+    const result = results.get(key);
+    return (
+      key.startsWith("conversation:") &&
+      result !== undefined &&
+      "id" in result &&
+      result.id !== null
+    );
+  }).length;
+  return { dataset, rows: rows.length, files, failures, conversations };
 }

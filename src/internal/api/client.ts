@@ -1,6 +1,7 @@
 import createClient from "openapi-fetch";
 import type { RequestBody } from "./models";
 import type { paths } from "./schema";
+import type { ConversationSnapshot } from "../../datasets/atif";
 
 /** Typed client for the /v1 routes the SDK calls, checked against the committed spec. */
 export class JudgmentApiClient {
@@ -333,8 +334,9 @@ export class JudgmentApiClient {
     );
   }
 
-  // The dataset object upload routes are hidden from the public spec while
-  // they sit behind the tests_redesign flag, so they have no typed paths.
+  // The dataset object upload and conversation snapshot routes are hidden
+  // from the public spec while they sit behind the tests_redesign flag, so
+  // they have no typed paths.
   postV1projectsDatasetObjectsUploads(
     projectId: string,
     payload: { content_type: string; size_bytes: number },
@@ -356,6 +358,16 @@ export class JudgmentApiClient {
   ) {
     return this.postUnlisted<{ object: DatasetObject }>(
       `/v1/projects/${encodeURIComponent(projectId)}/dataset-objects/uploads/${encodeURIComponent(uploadId)}/complete`,
+      payload,
+    );
+  }
+
+  postV1projectsConversationSnapshots(
+    projectId: string,
+    payload: ConversationSnapshot,
+  ) {
+    return this.postUnlisted<{ object: DatasetObject }>(
+      `/v1/projects/${encodeURIComponent(projectId)}/conversation-snapshots`,
       payload,
     );
   }
