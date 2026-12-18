@@ -85,11 +85,15 @@ export class JudgmentApiClient {
   postV1projectsDatasetsByDatasetIdentifierDraft(
     projectId: string,
     datasetIdentifier: string,
+    payload: RequestBody<
+      "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft",
+      "post"
+    >,
   ) {
     return ok(
       this.api.POST(
         "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft",
-        { params: { path: { projectId, datasetIdentifier } } },
+        { params: { path: { projectId, datasetIdentifier } }, body: payload },
       ),
     );
   }
@@ -97,15 +101,19 @@ export class JudgmentApiClient {
   postV1projectsDatasetsByDatasetIdentifierDraftExamples(
     projectId: string,
     datasetIdentifier: string,
+    draftId: string,
     payload: RequestBody<
-      "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/examples",
+      "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/{draftId}/examples",
       "post"
     >,
   ) {
     return ok(
       this.api.POST(
-        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/examples",
-        { params: { path: { projectId, datasetIdentifier } }, body: payload },
+        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/{draftId}/examples",
+        {
+          params: { path: { projectId, datasetIdentifier, draftId } },
+          body: payload,
+        },
       ),
     );
   }
@@ -113,11 +121,12 @@ export class JudgmentApiClient {
   postV1projectsDatasetsByDatasetIdentifierDraftPublish(
     projectId: string,
     datasetIdentifier: string,
+    draftId: string,
   ) {
     return ok(
       this.api.POST(
-        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/publish",
-        { params: { path: { projectId, datasetIdentifier } } },
+        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/{draftId}/publish",
+        { params: { path: { projectId, datasetIdentifier, draftId } } },
       ),
     );
   }
@@ -125,11 +134,12 @@ export class JudgmentApiClient {
   deleteV1projectsDatasetsByDatasetIdentifierDraft(
     projectId: string,
     datasetIdentifier: string,
+    draftId: string,
   ) {
     return ok(
       this.api.DELETE(
-        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft",
-        { params: { path: { projectId, datasetIdentifier } } },
+        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/{draftId}",
+        { params: { path: { projectId, datasetIdentifier, draftId } } },
       ),
     );
   }

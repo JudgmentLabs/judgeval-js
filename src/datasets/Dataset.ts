@@ -76,29 +76,34 @@ export class Dataset {
       return;
     }
 
-    // Owning a new draft means publish and discard below touch only this
-    // upload's examples; this fails when the dataset already has a draft.
+    // Publish and discard name this upload's draft, so they never touch
+    // another; a retried create finds the same draft.
+    const draftId = crypto.randomUUID();
     await client.postV1projectsDatasetsByDatasetIdentifierDraft(
       this.projectId,
       this.name,
+      { draft_id: draftId },
     );
     try {
       for (const batch of batches) {
         await client.postV1projectsDatasetsByDatasetIdentifierDraftExamples(
           this.projectId,
           this.name,
+          draftId,
           batch,
         );
       }
       await client.postV1projectsDatasetsByDatasetIdentifierDraftPublish(
         this.projectId,
         this.name,
+        draftId,
       );
     } catch (error) {
       await client
         .deleteV1projectsDatasetsByDatasetIdentifierDraft(
           this.projectId,
           this.name,
+          draftId,
         )
         .catch(() => undefined);
       throw error;

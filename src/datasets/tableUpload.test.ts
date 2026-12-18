@@ -145,16 +145,17 @@ class FakeJudgment {
         examples: this.datasets.get(decodeURIComponent(dataset[1]))!.examples,
       });
     }
-    const draft = /datasets\/([^/]+)\/draft(\/examples|\/publish)?$/.exec(path);
+    const draft =
+      /datasets\/([^/]+)\/draft(?:\/[^/]+)?(\/examples|\/publish)?$/.exec(path);
     if (draft) {
       const name = decodeURIComponent(draft[1]);
       const staged = this.drafts.get(name) ?? [];
-      if (draft[2] === undefined && request.method === "POST") {
+      if (path.endsWith("/draft")) {
         if (this.drafts.has(name)) {
           return new Response("draft exists", { status: 409 });
         }
         this.drafts.set(name, []);
-        return Response.json({ created: true });
+        return Response.json(body);
       }
       if (draft[2] === "/examples") {
         this.drafts.set(name, [...staged, ...body.examples]);
