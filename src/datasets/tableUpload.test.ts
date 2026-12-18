@@ -37,8 +37,9 @@ class FakeJudgment {
   >();
   datasets = new Map<
     string,
-    { schema: unknown; examples: Record<string, unknown>[] }
+    { schema: unknown; examples: Record<string, unknown>[]; versions: number }
   >();
+  drafts = new Map<string, Record<string, unknown>[]>();
   snapshots = new Map<string, unknown>();
 
   constructor(
@@ -46,7 +47,7 @@ class FakeJudgment {
     private readonly uploadsEnabled = true,
   ) {
     for (const name of existing) {
-      this.datasets.set(name, { schema: {}, examples: [] });
+      this.datasets.set(name, { schema: {}, examples: [], versions: 1 });
     }
   }
 
@@ -61,7 +62,8 @@ class FakeJudgment {
       this.uploaded.set(path.slice(1), body);
       return new Response(null, { status: 200 });
     }
-    const body = (request.method === "GET" ? {} : await request.json()) as {
+    const text = request.method === "GET" ? "" : await request.text();
+    const body = (text ? JSON.parse(text) : {}) as {
       name: string;
       schema: unknown;
       filename: string;
@@ -104,7 +106,11 @@ class FakeJudgment {
       );
     }
     if (path === "/v1/projects/p1/datasets") {
-      this.datasets.set(body.name, { schema: body.schema, examples: [] });
+      this.datasets.set(body.name, {
+        schema: body.schema,
+        examples: [],
+        versions: 1,
+      });
       return Response.json({ dataset_id: body.name });
     }
     const page = /datasets\/([^/]+)\/page$/.exec(path);
@@ -139,12 +145,28 @@ class FakeJudgment {
         examples: this.datasets.get(decodeURIComponent(dataset[1]))!.examples,
       });
     }
+    const draft = /datasets\/([^/]+)\/draft(\/examples|\/publish)?$/.exec(path);
+    if (draft) {
+      const name = decodeURIComponent(draft[1]);
+      const staged = this.drafts.get(name) ?? [];
+      if (draft[2] === "/examples") {
+        this.drafts.set(name, [...staged, ...body.examples]);
+        return Response.json({ example_ids: [] });
+      }
+      this.drafts.delete(name);
+      if (draft[2] === "/publish") {
+        const stored = this.datasets.get(name)!;
+        stored.examples.push(...staged);
+        stored.versions += 1;
+        return Response.json({ version: stored.versions });
+      }
+      return Response.json({ discarded: true });
+    }
     const examples = /datasets\/(.+)\/examples$/.exec(path);
     if (examples) {
-      this.datasets
-        .get(decodeURIComponent(examples[1]))!
-        .examples.push(...body.examples);
-      return Response.json({ version_added: 1 });
+      const stored = this.datasets.get(decodeURIComponent(examples[1]))!;
+      stored.examples.push(...body.examples);
+      return Response.json({ version_added: ++stored.versions });
     }
     return new Response("not found", { status: 404 });
   }
@@ -252,6 +274,21 @@ test("CSV file links are copied once and failures leave empty cells", async () =
     },
     { name: "fifth", score: 5, image: null, image_source: null },
   ]);
+});
+
+test("a table larger than one batch is added as one version", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "import-"));
+  writeFileSync(join(dir, "cases.csv"), "name\na\nb\nc\nd\ne\n");
+
+  await factory().uploadTable(join(dir, "cases.csv"), "cases", {
+    batchSize: 2,
+  });
+
+  expect({
+    rows: api.rows("cases").map((row) => row.name),
+    versions: api.datasets.get("cases")!.versions,
+    drafts: api.drafts.size,
+  }).toEqual({ rows: ["a", "b", "c", "d", "e"], versions: 2, drafts: 0 });
 });
 
 test("a Parquet table in S3 stores its inline column and its s3 links", async () => {
@@ -391,6 +428,7 @@ test("columns named like row metadata survive readback without replacing it", as
 test("a rows column stores the ids of the rows its keys name in another dataset", async () => {
   api.datasets.set("corpus", {
     schema: {},
+    versions: 1,
     examples: Array.from({ length: 150 }, (_, i) => ({
       example_id: `ex-${i}`,
       data: { sample_id: `s${i}` },

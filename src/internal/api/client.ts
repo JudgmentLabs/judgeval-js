@@ -82,6 +82,46 @@ export class JudgmentApiClient {
     );
   }
 
+  postV1projectsDatasetsByDatasetIdentifierDraftExamples(
+    projectId: string,
+    datasetIdentifier: string,
+    payload: RequestBody<
+      "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/examples",
+      "post"
+    >,
+  ) {
+    return ok(
+      this.api.POST(
+        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/examples",
+        { params: { path: { projectId, datasetIdentifier } }, body: payload },
+      ),
+    );
+  }
+
+  postV1projectsDatasetsByDatasetIdentifierDraftPublish(
+    projectId: string,
+    datasetIdentifier: string,
+  ) {
+    return ok(
+      this.api.POST(
+        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft/publish",
+        { params: { path: { projectId, datasetIdentifier } } },
+      ),
+    );
+  }
+
+  deleteV1projectsDatasetsByDatasetIdentifierDraft(
+    projectId: string,
+    datasetIdentifier: string,
+  ) {
+    return ok(
+      this.api.DELETE(
+        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft",
+        { params: { path: { projectId, datasetIdentifier } } },
+      ),
+    );
+  }
+
   getV1projectsDatasetsByDatasetIdentifierVersions(
     projectId: string,
     datasetIdentifier: string,

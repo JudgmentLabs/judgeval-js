@@ -41,7 +41,9 @@ export class Dataset {
   }
 
   /**
-   * Upload examples to this dataset in batches.
+   * Upload examples to this dataset as one new version, in batches. When they
+   * take more than one batch, the batches go to the dataset's draft, which is
+   * published once every batch is in, so a failed upload adds no version.
    *
    * @param examples - The examples to upload.
    * @param batchSize - Number of examples per batch request. Defaults to 100.
@@ -50,23 +52,50 @@ export class Dataset {
     examples: Example[],
     batchSize: number = 100,
   ): Promise<void> {
-    if (!this._client) return;
+    const client = this._client;
+    if (!client || examples.length === 0) return;
 
+    const batches: { examples: Record<string, unknown>[] }[] = [];
     for (let i = 0; i < examples.length; i += batchSize) {
-      const batch = examples.slice(i, i + batchSize);
-      await this._client.postV1projectsDatasetsByDatasetIdentifierExamples(
+      batches.push({
+        // Columns nest under `data`, so a column may have any name, even
+        // one the server reads at the top level such as `name`.
+        examples: examples.slice(i, i + batchSize).map((e) => ({
+          example_id: e.exampleId,
+          created_at: e.createdAt,
+          data: e.properties,
+        })),
+      });
+    }
+    if (batches.length === 1) {
+      await client.postV1projectsDatasetsByDatasetIdentifierExamples(
         this.projectId,
         this.name,
-        {
-          // Columns nest under `data`, so a column may have any name, even
-          // one the server reads at the top level such as `name`.
-          examples: batch.map((e) => ({
-            example_id: e.exampleId,
-            created_at: e.createdAt,
-            data: e.properties,
-          })),
-        },
+        batches[0],
       );
+      return;
+    }
+
+    try {
+      for (const batch of batches) {
+        await client.postV1projectsDatasetsByDatasetIdentifierDraftExamples(
+          this.projectId,
+          this.name,
+          batch,
+        );
+      }
+      await client.postV1projectsDatasetsByDatasetIdentifierDraftPublish(
+        this.projectId,
+        this.name,
+      );
+    } catch (error) {
+      await client
+        .deleteV1projectsDatasetsByDatasetIdentifierDraft(
+          this.projectId,
+          this.name,
+        )
+        .catch(() => undefined);
+      throw error;
     }
   }
 
