@@ -184,7 +184,7 @@ function usage(metrics: Json): Json {
 }
 
 const ISO_TIME =
-  /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?)(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})?$/i;
+  /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(Z|[+-]\d{2}:?\d{2})?$/i;
 
 /**
  * An ISO 8601 time in milliseconds since the epoch, or null. A time with no
@@ -194,11 +194,14 @@ function parseTime(value: unknown): number | null {
   if (typeof value !== "string") return null;
   const match = ISO_TIME.exec(value);
   if (!match) return null;
-  const [, date, clock = "00:00", fraction = "", offset = "Z"] = match;
+  const [, date, clock = "00:00", seconds = "00", fraction = "", offset = "Z"] =
+    match;
   const millis = fraction.slice(0, 3).padEnd(3, "0");
-  const parsed = Date.parse(
-    `${date}T${clock}.${millis}${offset.toUpperCase()}`,
-  );
+  const zone =
+    offset.toUpperCase() === "Z"
+      ? "Z"
+      : `${offset.slice(0, 3)}:${offset.slice(-2)}`;
+  const parsed = Date.parse(`${date}T${clock}:${seconds}.${millis}${zone}`);
   return Number.isNaN(parsed) ? null : parsed;
 }
 
