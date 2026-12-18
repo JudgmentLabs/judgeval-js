@@ -2048,10 +2048,14 @@ export interface paths {
     put?: never;
     /**
      * Create dataset draft
-     * @description Start an empty draft for the dataset under a draft_id the caller generates (a UUID). Add to, publish and discard it by that ID, so a multi-part upload only changes its own draft. Retrying with the same draft_id succeeds; returns 409 when the dataset already has a draft with another ID.
+     * @description Start an empty draft for the dataset under a draft_id the caller generates (a UUID). Add to, publish and discard it by that ID, so a multi-part upload only changes its own draft. Retrying with the same draft_id succeeds; returns 409 when the dataset already has a draft with another ID, which DELETE .../draft discards if it was abandoned.
      */
     post: operations["postV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraft"];
-    delete?: never;
+    /**
+     * Discard any dataset draft
+     * @description Delete the dataset's draft whatever its ID, for example one left by an upload that was killed and now blocks new drafts with 409. Its examples join no version; an upload still adding to it fails with 404. Returns whether there was a draft.
+     */
+    delete: operations["deleteV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraft"];
     options?: never;
     head?: never;
     patch?: never;
@@ -2108,7 +2112,7 @@ export interface paths {
     put?: never;
     /**
      * Publish dataset draft
-     * @description Add every example in the dataset's draft as one new, immutable dataset version and delete the draft. Returns 404 when the dataset has no draft with this ID.
+     * @description Add every example in the dataset's draft as one new, immutable dataset version and delete the draft. Returns 404 when the dataset has no draft with this ID, and 422 when the draft has no examples.
      */
     post: operations["postV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraftByDraftIdPublish"];
     delete?: never;
@@ -13081,6 +13085,45 @@ export interface operations {
       };
     };
   };
+  deleteV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraft: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @example YOUR_PROJECT_ID */
+        projectId: string;
+        /** @example YOUR_DATASET_IDENTIFIER */
+        datasetIdentifier: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Response for status 200 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DiscardDatasetDraftResponse"];
+        };
+      };
+      /** @description Response for status 404 */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+    };
+  };
   deleteV1ProjectsByProjectIdDatasetsByDatasetIdentifierDraftByDraftId: {
     parameters: {
       query?: never;
@@ -13208,6 +13251,20 @@ export interface operations {
       };
       /** @description Response for status 404 */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            error: string;
+            message?: string;
+            code?: string;
+            details?: string[];
+          };
+        };
+      };
+      /** @description Response for status 422 */
+      422: {
         headers: {
           [name: string]: unknown;
         };

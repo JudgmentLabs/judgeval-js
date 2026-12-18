@@ -153,6 +153,10 @@ class FakeJudgment {
     if (draft) {
       const name = decodeURIComponent(draft[1]);
       const open = this.drafts.get(name);
+      if (!draft[2] && request.method === "DELETE") {
+        this.drafts.delete(name);
+        return Response.json({ discarded: open !== undefined });
+      }
       if (!draft[2]) {
         if (open && open.id !== body.draft_id) {
           return new Response("draft exists", { status: 409 });
@@ -307,7 +311,7 @@ test("a table larger than one batch is added as one version", async () => {
   }).toEqual({ rows: ["a", "b", "c", "d", "e"], versions: 2, drafts: 0 });
 });
 
-test("an upload leaves a draft someone else started alone", async () => {
+test("an upload leaves a draft someone else started alone until it is discarded", async () => {
   const dir = mkdtempSync(join(tmpdir(), "import-"));
   writeFileSync(join(dir, "cases.csv"), "name\na\nb\nc\n");
   const theirs = {
@@ -327,6 +331,13 @@ test("an upload leaves a draft someone else started alone", async () => {
     ),
   ).toBe("refused");
   expect(api.drafts.get("cases")).toEqual(theirs);
+
+  // If that draft was abandoned, discardDraft clears the way.
+  const dataset = await factory().get("cases");
+  expect({
+    discarded: await dataset!.discardDraft(),
+    drafts: api.drafts.size,
+  }).toEqual({ discarded: true, drafts: 0 });
 });
 
 test("a Parquet table in S3 stores its inline column and its s3 links", async () => {

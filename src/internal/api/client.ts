@@ -134,6 +134,18 @@ export class JudgmentApiClient {
   deleteV1projectsDatasetsByDatasetIdentifierDraft(
     projectId: string,
     datasetIdentifier: string,
+  ) {
+    return ok(
+      this.api.DELETE(
+        "/v1/projects/{projectId}/datasets/{datasetIdentifier}/draft",
+        { params: { path: { projectId, datasetIdentifier } } },
+      ),
+    );
+  }
+
+  deleteV1projectsDatasetsByDatasetIdentifierDraftByDraftId(
+    projectId: string,
+    datasetIdentifier: string,
     draftId: string,
   ) {
     return ok(

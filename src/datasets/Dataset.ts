@@ -101,7 +101,7 @@ export class Dataset {
       );
     } catch (error) {
       await client
-        .deleteV1projectsDatasetsByDatasetIdentifierDraft(
+        .deleteV1projectsDatasetsByDatasetIdentifierDraftByDraftId(
           this.projectId,
           this.name,
           draftId,
@@ -109,6 +109,27 @@ export class Dataset {
         .catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * Discard the dataset's unpublished draft, whoever started it.
+   *
+   * An upload that was killed before it could clean up leaves its draft
+   * open, and later multi-batch uploads to the dataset fail with 409 until it
+   * is gone. Only call this when no other upload is running: one that is
+   * fails.
+   *
+   * @returns Whether the dataset had a draft.
+   */
+  async discardDraft(): Promise<boolean> {
+    const client = this._client;
+    if (!client) return false;
+    const { discarded } =
+      await client.deleteV1projectsDatasetsByDatasetIdentifierDraft(
+        this.projectId,
+        this.name,
+      );
+    return discarded;
   }
 
   /**
