@@ -36,6 +36,7 @@ import {
 const propagator = new W3CTraceContextPropagator();
 const handshakes = new WeakMap<ProtocolServer, ClientIdentity>();
 const MAX_ERROR_MESSAGE_LENGTH = 1_000;
+const MAX_STACKTRACE_LENGTH = 8_000;
 const MAX_RECORDED_KEYS = 30;
 const MAX_RECORDED_KEY_LENGTH = 64;
 const MAX_DISCOVERY_PAGES = 100;
@@ -46,10 +47,14 @@ const MAX_DISCOVERY_ATTEMPTS = 2;
 const CLIENT_INFO_META_KEY = "io.modelcontextprotocol/clientInfo";
 const PROTOCOL_VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion";
 const INVALID_PARAMS_CODE = -32602;
-const UNKNOWN_TOOL = /^(?:MCP error -?\d+: )?Tool \S+ (not found|disabled)/;
-const INVALID_INPUT = /^(?:MCP error -?\d+: )?Input validation error/;
+const UNKNOWN_TOOL =
+  /^(?:MCP error -?\d+: )?(?:Tool \S+ (?:is )?(not found|disabled)|Unknown tool\b)/;
+const INVALID_OUTPUT = /^(?:MCP error -?\d+: )?Output validation error/;
+const INVALID_INPUT =
+  /^(?:MCP error -?\d+: )?(?:Input validation error|Invalid arguments for tool\b)/;
 // Words only: anything with digits could be a token rather than an error code.
 const PUBLIC_ERROR_CODE = /^[A-Za-z][A-Za-z_.:-]{0,39}$/;
+const GENERIC_ERROR_NAMES = new Set(["Error", "McpError", "ProtocolError"]);
 
 /** Who a call acts for. Hash these if your identifiers are sensitive. */
 export interface McpCaller {
@@ -134,6 +139,7 @@ export interface InstrumentMcpServerOptions {
 
 interface CallRecord {
   error: unknown;
+  capturedError?: unknown;
   caller: McpCaller | undefined;
   identified?: boolean;
   failure?: { type: string; message?: string };
@@ -202,6 +208,21 @@ interface ProtocolServer {
 interface RegisteredTool {
   readonly inputSchema?: unknown;
   readonly outputSchema?: unknown;
+}
+
+type ToolStep = (this: HighLevelServer, ...args: unknown[]) => Promise<unknown>;
+
+const ERROR_WRAPPER_MARKER = Symbol("judgeval.mcp.errorWrapper");
+
+type MarkedToolStep = ToolStep & { [ERROR_WRAPPER_MARKER]?: true };
+
+interface HighLevelServer {
+  readonly server?: ProtocolServer;
+  readonly _registeredTools?: Readonly<Record<string, RegisteredTool>>;
+  validateToolInput?: MarkedToolStep;
+  executeToolHandler?: MarkedToolStep;
+  validateToolOutput?: MarkedToolStep;
+  handleAutomaticTaskPolling?: MarkedToolStep;
 }
 
 /** Ownership is reusable only while the server's advertised contracts are stable. */
@@ -328,10 +349,7 @@ function instrument(
   options: InstrumentMcpServerOptions,
 ): void {
   argumentNames(configuredArguments(options));
-  const highLevel = server as {
-    readonly server?: ProtocolServer;
-    readonly _registeredTools?: Readonly<Record<string, RegisteredTool>>;
-  };
+  const highLevel = server as HighLevelServer;
   const protocol = highLevel.server ?? (server as ProtocolServer);
   const configuration = {
     injectAgentArguments: true,
@@ -369,6 +387,8 @@ function instrument(
     return;
   }
   instrumented.set(protocol, configuration);
+  if (highLevel.server !== undefined)
+    attempt(() => captureToolErrors(highLevel));
   const connect = protocol.connect?.bind(protocol);
   if (connect !== undefined)
     protocol.connect = (transport, ...args) => {
@@ -418,6 +438,37 @@ function instrument(
     if (method === "tools/list" || method === "tools/call") invalidateTools();
     return set(method, wrap(method, handler));
   };
+}
+
+function captureToolErrors(highLevel: HighLevelServer): void {
+  const methods = [
+    "validateToolInput",
+    "executeToolHandler",
+    "validateToolOutput",
+    "handleAutomaticTaskPolling",
+  ] as const;
+  for (const name of methods) {
+    const original = highLevel[name];
+    if (typeof original !== "function" || original[ERROR_WRAPPER_MARKER])
+      continue;
+    const wrapped: MarkedToolStep = async function (
+      this: HighLevelServer,
+      ...args: unknown[]
+    ) {
+      const record = records.getStore();
+      if (record !== undefined) record.capturedError = undefined;
+      try {
+        const result = await original.apply(this, args);
+        if (record !== undefined) record.capturedError = undefined;
+        return result;
+      } catch (error) {
+        if (record !== undefined) record.capturedError = error;
+        throw error;
+      }
+    };
+    wrapped[ERROR_WRAPPER_MARKER] = true;
+    highLevel[name] = wrapped;
+  }
 }
 
 function traced(
@@ -727,6 +778,7 @@ function finishCall(
       span.setAttribute("judgment.mcp.error_type", failure.type);
       if (failure.message !== undefined)
         span.setAttribute("judgment.mcp.error_message", failure.message);
+      attempt(() => recordExceptionEvent(span, record, failure, options));
       span.setStatus({ code: SpanStatusCode.ERROR, message: failure.message });
     }
     if (options.captureOutput === true && result !== undefined)
@@ -878,7 +930,7 @@ function failureOf(
   options: InstrumentMcpServerOptions,
 ): { type: string; message?: string } {
   if (record.failure !== undefined) return record.failure;
-  const error = record.error;
+  const error = record.error ?? record.capturedError;
   const message =
     result?.content?.[0]?.text ??
     (error instanceof Error ? error.message : undefined);
@@ -905,18 +957,28 @@ function errorType(
   options: InstrumentMcpServerOptions,
 ): string {
   const code = (error as { readonly code?: unknown } | undefined)?.code;
+  const rawErrorText =
+    error instanceof Error && error.message ? error.message : undefined;
   const unknownTool = message === undefined ? null : UNKNOWN_TOOL.exec(message);
   if (unknownTool !== null) {
     return unknownTool[1] === "disabled" ? "tool_disabled" : "unknown_tool";
   }
   if (
+    (message !== undefined && INVALID_OUTPUT.test(message)) ||
+    (rawErrorText !== undefined && INVALID_OUTPUT.test(rawErrorText))
+  ) {
+    return "invalid_output";
+  }
+  const errorName = errorClassName(error);
+  if (
     code === INVALID_PARAMS_CODE ||
-    (message !== undefined && INVALID_INPUT.test(message))
+    (message !== undefined && INVALID_INPUT.test(message)) ||
+    (rawErrorText !== undefined && INVALID_INPUT.test(rawErrorText))
   ) {
     return "invalid_input";
   }
-  const errorName = error instanceof Error ? error.name : undefined;
-  if (errorName !== undefined && errorName !== "Error") return errorName;
+  if (errorName !== undefined && !GENERIC_ERROR_NAMES.has(errorName))
+    return errorName;
   const publicCode =
     options.captureErrorMessages === true
       ? publicErrorCode(message)
@@ -926,6 +988,77 @@ function errorType(
   if (returned !== undefined) return returned;
   if (result !== undefined) return "tool_error";
   return typeof code === "number" ? String(code) : (errorName ?? "_OTHER");
+}
+
+function errorClassName(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  if (typeof error.name === "string" && error.name && error.name !== "Error")
+    return error.name;
+  const ctorName = error.constructor?.name;
+  return typeof ctorName === "string" && ctorName
+    ? ctorName
+    : typeof error.name === "string" && error.name
+      ? error.name
+      : undefined;
+}
+
+function recordExceptionEvent(
+  span: Span,
+  record: CallRecord,
+  failure: { readonly type: string; readonly message?: string },
+  options: InstrumentMcpServerOptions,
+): void {
+  const error = record.error ?? record.capturedError;
+  const isError = error instanceof Error;
+  const exceptionType = errorClassName(error) ?? failure.type;
+  const rawErrorMessage = isError && error.message ? error.message : undefined;
+  const message =
+    options.captureErrorMessages === true
+      ? rawErrorMessage !== undefined
+        ? redacted(rawErrorMessage, options)?.slice(0, MAX_ERROR_MESSAGE_LENGTH)
+        : failure.message
+      : undefined;
+  const stacktrace = isError
+    ? options.captureErrorMessages === true && options.redact === undefined
+      ? typeof error.stack === "string" && error.stack
+        ? error.stack.slice(0, MAX_STACKTRACE_LENGTH)
+        : undefined
+      : sanitizeStacktrace(error, exceptionType, message)
+    : undefined;
+  span.addEvent(
+    "exception",
+    definedAttributes({
+      "exception.type": exceptionType,
+      "exception.message": message,
+      "exception.stacktrace": stacktrace,
+    }),
+  );
+}
+
+const STACK_FRAME_LINE = /^(?:\s+at\s|[A-Za-z0-9_$<>./]*@)/;
+
+function sanitizeStacktrace(
+  error: Error,
+  exceptionType: string,
+  message: string | undefined,
+): string | undefined {
+  const stack = error.stack;
+  if (typeof stack !== "string" || !stack) return undefined;
+  const header = Error.prototype.toString.call(error);
+  if (!stack.startsWith(header)) return undefined;
+  const rest = stack.slice(header.length);
+  if (rest.length > 0 && rest[0] !== "\n" && rest[0] !== "\r") return undefined;
+  const prefix =
+    message !== undefined ? `${exceptionType}: ${message}` : exceptionType;
+  if (rest.length === 0) return prefix.slice(0, MAX_STACKTRACE_LENGTH);
+  const frames: string[] = [];
+  for (const line of rest.split(/\r?\n/).slice(1)) {
+    if (!STACK_FRAME_LINE.test(line)) break;
+    frames.push(line);
+  }
+  const formatted =
+    frames.length > 0 ? `${prefix}\n${frames.join("\n")}` : prefix;
+  return formatted.slice(0, MAX_STACKTRACE_LENGTH);
 }
 
 /** Applies the builder's redaction. If it fails, the text isn't sent at all. */

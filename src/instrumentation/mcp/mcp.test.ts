@@ -1203,9 +1203,15 @@ describe.each([
     const call = exporter
       .getFinishedSpans()
       .find((s) => s.attributes["mcp.method.name"] === "tools/call");
+    const exceptionEvent = call?.events.find((e) => e.name === "exception");
     expect([
       call?.attributes["judgment.mcp.outcome"],
       call?.attributes["judgment.mcp.error_message"],
+      exceptionEvent?.attributes?.["exception.type"],
+      exceptionEvent?.attributes?.["exception.message"],
+      String(
+        exceptionEvent?.attributes?.["exception.stacktrace"] ?? "",
+      ).includes(SECRET),
       result.isError,
       result.content.slice(0, -1),
       typeof handle,
@@ -1218,11 +1224,607 @@ describe.each([
     ]).toEqual([
       "error",
       "[redacted]",
+      "Error",
+      "[redacted]",
+      false,
       true,
       [{ type: "text", text: `declined ${SECRET} for a@b.co` }],
       "string",
       handle,
     ]);
+  });
+
+  test("captures thrown tool exceptions, validation errors, and isError results as exception events", async () => {
+    class DatabaseTimeoutError extends Error {
+      constructor(message: string) {
+        super(message);
+        this.name = "DatabaseTimeoutError";
+      }
+    }
+    class BillingError extends Error {}
+
+    const registerErrors = (server: object) => {
+      (server as McpServerV1).registerTool(
+        "fail",
+        {
+          description: "Fails in several ways",
+          inputSchema: z.object({
+            mode: z.enum([
+              "named",
+              "subclass",
+              "marked",
+              "returned",
+              "bad_output",
+            ]),
+          }),
+          outputSchema: z.object({ ok: z.boolean() }),
+        },
+        ({ mode }) => {
+          if (mode === "named") {
+            throw new DatabaseTimeoutError(`timeout ${SECRET}`);
+          }
+          if (mode === "subclass") {
+            throw new BillingError(`card ${SECRET}`);
+          }
+          if (mode === "marked") {
+            markMcpCallError(new DatabaseTimeoutError(`root ${SECRET}`));
+            throw new Error(`public ${SECRET}`);
+          }
+          if (mode === "returned") {
+            return {
+              isError: true,
+              content: [{ type: "text", text: `declined ${SECRET}` }],
+            };
+          }
+          return {
+            content: [{ type: "text", text: "bad" }],
+          };
+        },
+      );
+    };
+
+    const exporter = useExporter();
+    const client = await connect({}, registerErrors);
+    cleanups.push(() => client.close());
+
+    await client.callTool({ name: "fail", arguments: { mode: "named" } });
+    await client.callTool({ name: "fail", arguments: { mode: "subclass" } });
+    await client.callTool({ name: "fail", arguments: { mode: "marked" } });
+    await client.callTool({ name: "fail", arguments: { mode: "returned" } });
+    await client.callTool({ name: "fail", arguments: { mode: "bad_output" } });
+    await client.callTool({ name: "fail", arguments: { mode: 123 } });
+
+    const calls = exporter
+      .getFinishedSpans()
+      .filter((s) => s.attributes["mcp.method.name"] === "tools/call");
+
+    expect(
+      calls.map((s) => {
+        const event = s.events.find((e) => e.name === "exception");
+        const stack = event?.attributes?.["exception.stacktrace"];
+        return {
+          outcome: s.attributes["judgment.mcp.outcome"],
+          errorType: s.attributes["judgment.mcp.error_type"],
+          otelErrorType: s.attributes["error.type"],
+          errorMessage: s.attributes["judgment.mcp.error_message"],
+          eventType: event?.attributes?.["exception.type"],
+          eventMessage: event?.attributes?.["exception.message"],
+          hasStack: typeof stack === "string" && stack.includes("at "),
+          leakedSecret: typeof stack === "string" && stack.includes(SECRET),
+        };
+      }),
+    ).toEqual([
+      {
+        outcome: "error",
+        errorType: "DatabaseTimeoutError",
+        otelErrorType: "DatabaseTimeoutError",
+        errorMessage: undefined,
+        eventType: "DatabaseTimeoutError",
+        eventMessage: undefined,
+        hasStack: true,
+        leakedSecret: false,
+      },
+      {
+        outcome: "error",
+        errorType: "BillingError",
+        otelErrorType: "BillingError",
+        errorMessage: undefined,
+        eventType: "BillingError",
+        eventMessage: undefined,
+        hasStack: true,
+        leakedSecret: false,
+      },
+      {
+        outcome: "error",
+        errorType: "DatabaseTimeoutError",
+        otelErrorType: "DatabaseTimeoutError",
+        errorMessage: undefined,
+        eventType: "DatabaseTimeoutError",
+        eventMessage: undefined,
+        hasStack: true,
+        leakedSecret: false,
+      },
+      {
+        outcome: "error",
+        errorType: "tool_error",
+        otelErrorType: "tool_error",
+        errorMessage: undefined,
+        eventType: "tool_error",
+        eventMessage: undefined,
+        hasStack: false,
+        leakedSecret: false,
+      },
+      {
+        outcome: "error",
+        errorType: "invalid_output",
+        otelErrorType: "invalid_output",
+        errorMessage: undefined,
+        eventType: expect.stringMatching(/^(McpError|ProtocolError)$/),
+        eventMessage: undefined,
+        hasStack: true,
+        leakedSecret: false,
+      },
+      {
+        outcome: "error",
+        errorType: "invalid_input",
+        otelErrorType: "invalid_input",
+        errorMessage: undefined,
+        eventType: expect.stringMatching(/^(McpError|ProtocolError)$/),
+        eventMessage: undefined,
+        hasStack: true,
+        leakedSecret: false,
+      },
+    ]);
+  });
+
+  test("exception events respect captureErrorMessages and failing redactors", async () => {
+    class UpstreamError extends Error {
+      constructor(message: string) {
+        super(message);
+        this.name = "UpstreamError";
+      }
+    }
+    const registerFailing = (server: object) => {
+      (server as McpServerV1).registerTool(
+        "boom",
+        { description: "Throws", inputSchema: z.object({}) },
+        () => {
+          throw new UpstreamError(`upstream ${SECRET}`);
+        },
+      );
+    };
+
+    const rawExporter = useExporter();
+    const rawClient = await connect(
+      { captureErrorMessages: true },
+      registerFailing,
+    );
+    cleanups.push(() => rawClient.close());
+    await rawClient.callTool({ name: "boom", arguments: {} });
+    const rawSpan = rawExporter
+      .getFinishedSpans()
+      .find((s) => s.attributes["mcp.method.name"] === "tools/call");
+    const rawEvent = rawSpan?.events.find((e) => e.name === "exception");
+
+    const brokenRedactExporter = useExporter();
+    const brokenRedactClient = await connect(
+      {
+        captureErrorMessages: true,
+        redact: () => {
+          throw new Error("redactor failed");
+        },
+      },
+      registerFailing,
+    );
+    cleanups.push(() => brokenRedactClient.close());
+    await brokenRedactClient.callTool({ name: "boom", arguments: {} });
+    const brokenSpan = brokenRedactExporter
+      .getFinishedSpans()
+      .find((s) => s.attributes["mcp.method.name"] === "tools/call");
+    const brokenEvent = brokenSpan?.events.find((e) => e.name === "exception");
+
+    expect({
+      rawMessage: rawEvent?.attributes?.["exception.message"],
+      rawStackHasSecret: String(
+        rawEvent?.attributes?.["exception.stacktrace"] ?? "",
+      ).includes(SECRET),
+      brokenMessage: brokenEvent?.attributes?.["exception.message"],
+      brokenAttrMessage: brokenSpan?.attributes["judgment.mcp.error_message"],
+      brokenStackHasSecret: String(
+        brokenEvent?.attributes?.["exception.stacktrace"] ?? "",
+      ).includes(SECRET),
+      brokenStackHasFrames: String(
+        brokenEvent?.attributes?.["exception.stacktrace"] ?? "",
+      ).includes("at "),
+    }).toEqual({
+      rawMessage: `upstream ${SECRET}`,
+      rawStackHasSecret: true,
+      brokenMessage: undefined,
+      brokenAttrMessage: undefined,
+      brokenStackHasSecret: false,
+      brokenStackHasFrames: true,
+    });
+  });
+});
+
+test("tools registered after instrumentMcpServer still capture thrown exceptions", async () => {
+  class LateToolError extends Error {
+    constructor(message: string) {
+      super(message);
+      this.name = "LateToolError";
+    }
+  }
+  const exporter = useExporter();
+  const server = new McpServerV1({ name: "late", version: "1" });
+  instrumentMcpServer(server);
+  server.registerTool(
+    "late_fail",
+    { description: "Registered later", inputSchema: z.object({}) },
+    () => {
+      throw new LateToolError(`late ${SECRET}`);
+    },
+  );
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new ClientV1({ name: "test-client", version: "1" });
+  await client.connect(clientSide);
+  cleanups.push(() => client.close());
+  cleanups.push(() => server.close());
+
+  await client.callTool({ name: "late_fail", arguments: {} });
+  const call = exporter
+    .getFinishedSpans()
+    .find((s) => s.attributes["mcp.method.name"] === "tools/call");
+  const event = call?.events.find((e) => e.name === "exception");
+  expect({
+    outcome: call?.attributes["judgment.mcp.outcome"],
+    errorType: call?.attributes["judgment.mcp.error_type"],
+    eventType: event?.attributes?.["exception.type"],
+    eventMessage: event?.attributes?.["exception.message"],
+    leakedSecret: String(
+      event?.attributes?.["exception.stacktrace"] ?? "",
+    ).includes(SECRET),
+    hasFrames: String(
+      event?.attributes?.["exception.stacktrace"] ?? "",
+    ).includes("at "),
+  }).toEqual({
+    outcome: "error",
+    errorType: "LateToolError",
+    eventType: "LateToolError",
+    eventMessage: undefined,
+    leakedSecret: false,
+    hasFrames: true,
+  });
+});
+
+test("ZodError thrown inside a tool body classifies as ZodError, not invalid_input", async () => {
+  const exporter = useExporter();
+  const server = new McpServerV1({ name: "zod-body", version: "1" });
+  const UpstreamSchema = z.object({ orderId: z.number() });
+  server.registerTool(
+    "parse_upstream",
+    { description: "Validates upstream payload", inputSchema: z.object({}) },
+    () => {
+      UpstreamSchema.parse({ orderId: "not-a-number" });
+      return { content: [{ type: "text", text: "ok" }] };
+    },
+  );
+  instrumentMcpServer(server);
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new ClientV1({ name: "test-client", version: "1" });
+  await client.connect(clientSide);
+  cleanups.push(() => client.close());
+  cleanups.push(() => server.close());
+
+  await client.callTool({ name: "parse_upstream", arguments: {} });
+  const call = exporter
+    .getFinishedSpans()
+    .find((s) => s.attributes["mcp.method.name"] === "tools/call");
+  const event = call?.events.find((e) => e.name === "exception");
+  expect({
+    outcome: call?.attributes["judgment.mcp.outcome"],
+    errorType: call?.attributes["judgment.mcp.error_type"],
+    eventType: event?.attributes?.["exception.type"],
+  }).toEqual({
+    outcome: "error",
+    errorType: "ZodError",
+    eventType: "ZodError",
+  });
+});
+
+test("recovered and retried tool errors record only the final outcome", async () => {
+  class TransientError extends Error {
+    constructor(message: string) {
+      super(message);
+      this.name = "TransientError";
+    }
+  }
+  class PermanentError extends Error {
+    constructor(message: string) {
+      super(message);
+      this.name = "PermanentError";
+    }
+  }
+  const exporter = useExporter();
+  const server = new McpServerV1({ name: "retry-server", version: "1" });
+  let recoverAttempts = 0;
+  let exhaustAttempts = 0;
+  server.registerTool(
+    "recovers",
+    { description: "Succeeds on retry", inputSchema: z.object({}) },
+    () => {
+      recoverAttempts += 1;
+      if (recoverAttempts === 1) throw new TransientError(`try1 ${SECRET}`);
+      return { content: [{ type: "text", text: "recovered" }] };
+    },
+  );
+  server.registerTool(
+    "exhausts",
+    {
+      description: "Fails with different error on retry",
+      inputSchema: z.object({}),
+    },
+    () => {
+      exhaustAttempts += 1;
+      if (exhaustAttempts === 1) throw new TransientError(`try1 ${SECRET}`);
+      throw new PermanentError(`try2 ${SECRET}`);
+    },
+  );
+  instrumentMcpServer(server);
+  // Wrap executeToolHandler externally to simulate a single retry middleware.
+  const anyServer = server as unknown as {
+    executeToolHandler: (...args: unknown[]) => Promise<unknown>;
+  };
+  const instrumentedExec = anyServer.executeToolHandler;
+  anyServer.executeToolHandler = async function (...args: unknown[]) {
+    try {
+      return await instrumentedExec.apply(this, args);
+    } catch {
+      return await instrumentedExec.apply(this, args);
+    }
+  };
+
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new ClientV1({ name: "test-client", version: "1" });
+  await client.connect(clientSide);
+  cleanups.push(() => client.close());
+  cleanups.push(() => server.close());
+
+  const ok = await client.callTool({ name: "recovers", arguments: {} });
+  const fail = await client.callTool({ name: "exhausts", arguments: {} });
+
+  const byTool = (name: string) =>
+    exporter
+      .getFinishedSpans()
+      .find(
+        (s) =>
+          s.attributes["mcp.method.name"] === "tools/call" &&
+          s.attributes["judgment.mcp.tool_name"] === name,
+      );
+  const okSpan = byTool("recovers");
+  const failSpan = byTool("exhausts");
+  const failEvent = failSpan?.events.find((e) => e.name === "exception");
+
+  expect({
+    okIsError: ok.isError ?? false,
+    okOutcome: okSpan?.attributes["judgment.mcp.outcome"],
+    okHasException: okSpan?.events.some((e) => e.name === "exception"),
+    failIsError: fail.isError ?? false,
+    failOutcome: failSpan?.attributes["judgment.mcp.outcome"],
+    failErrorType: failSpan?.attributes["judgment.mcp.error_type"],
+    failEventType: failEvent?.attributes?.["exception.type"],
+  }).toEqual({
+    okIsError: false,
+    okOutcome: "success",
+    okHasException: false,
+    failIsError: true,
+    failOutcome: "error",
+    failErrorType: "PermanentError",
+    failEventType: "PermanentError",
+  });
+});
+
+test("low-level Server records exception events for thrown errors, non-Error throws, and isError results", async () => {
+  const exporter = useExporter();
+  const server = new ServerV1(
+    { name: "lowlevel-errors", version: "1" },
+    { capabilities: { tools: {} } },
+  );
+  server.setRequestHandler(ListToolsRequestSchema, () => ({
+    tools: [
+      { name: "throw_err", inputSchema: { type: "object", properties: {} } },
+      { name: "throw_str", inputSchema: { type: "object", properties: {} } },
+      { name: "throw_obj", inputSchema: { type: "object", properties: {} } },
+      { name: "throw_null", inputSchema: { type: "object", properties: {} } },
+      { name: "return_err", inputSchema: { type: "object", properties: {} } },
+    ],
+  }));
+  server.setRequestHandler(CallToolRequestSchema, (req) => {
+    switch (req.params.name) {
+      case "throw_err":
+        throw new RangeError(`range ${SECRET}`);
+      case "throw_str":
+        throw `string ${SECRET}`;
+      case "throw_obj":
+        throw { code: -32602, secret: SECRET };
+      case "throw_null":
+        throw null;
+      default:
+        return {
+          isError: true,
+          content: [{ type: "text", text: `denied ${SECRET}` }],
+        };
+    }
+  });
+  instrumentMcpServer(server, { injectAgentArguments: false });
+  // Second call must be an idempotent no-op.
+  instrumentMcpServer(server, { injectAgentArguments: false });
+
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new ClientV1({ name: "test-client", version: "1" });
+  await client.connect(clientSide);
+  cleanups.push(() => client.close());
+  cleanups.push(() => server.close());
+
+  for (const name of ["throw_err", "throw_str", "throw_obj"]) {
+    await expect(
+      client.callTool({ name, arguments: {} }),
+    ).rejects.toBeDefined();
+  }
+  const rawHandler = (
+    server as unknown as {
+      _requestHandlers: Map<
+        string,
+        (req: unknown, ctx: unknown) => Promise<unknown>
+      >;
+    }
+  )._requestHandlers.get("tools/call");
+  await expect(
+    rawHandler?.(
+      { method: "tools/call", params: { name: "throw_null", arguments: {} } },
+      {},
+    ),
+  ).rejects.toBeNull();
+  const returned = await client.callTool({ name: "return_err", arguments: {} });
+  expect(returned.isError).toBe(true);
+
+  const summary = (name: string) => {
+    const span = exporter
+      .getFinishedSpans()
+      .find(
+        (s) =>
+          s.attributes["mcp.method.name"] === "tools/call" &&
+          s.attributes["judgment.mcp.tool_name"] === name,
+      );
+    const ev = span?.events.find((e) => e.name === "exception");
+    const serialized = JSON.stringify({
+      attrs: span?.attributes,
+      events: span?.events,
+    });
+    return {
+      outcome: span?.attributes["judgment.mcp.outcome"],
+      errorType: span?.attributes["judgment.mcp.error_type"],
+      eventType: ev?.attributes?.["exception.type"],
+      hasStack: typeof ev?.attributes?.["exception.stacktrace"] === "string",
+      leakedSecret: serialized.includes(SECRET),
+    };
+  };
+
+  expect(summary("throw_err")).toEqual({
+    outcome: "error",
+    errorType: "RangeError",
+    eventType: "RangeError",
+    hasStack: true,
+    leakedSecret: false,
+  });
+  expect(summary("throw_str")).toEqual({
+    outcome: "error",
+    errorType: "_OTHER",
+    eventType: "_OTHER",
+    hasStack: false,
+    leakedSecret: false,
+  });
+  expect(summary("throw_obj")).toEqual({
+    outcome: "error",
+    errorType: "invalid_input",
+    eventType: "invalid_input",
+    hasStack: false,
+    leakedSecret: false,
+  });
+  expect(summary("throw_null")).toEqual({
+    outcome: "error",
+    errorType: "_OTHER",
+    eventType: "_OTHER",
+    hasStack: false,
+    leakedSecret: false,
+  });
+  expect(summary("return_err")).toEqual({
+    outcome: "error",
+    errorType: "tool_error",
+    eventType: "tool_error",
+    hasStack: false,
+    leakedSecret: false,
+  });
+});
+
+test("sanitized stacktrace drops multiline messages, mutated headers, and trailing cause text", async () => {
+  const exporter = useExporter();
+  const server = new McpServerV1({ name: "stack-sanitize", version: "1" });
+  server.registerTool(
+    "multiline",
+    { description: "Multiline error", inputSchema: z.object({}) },
+    () => {
+      const err = new Error(`line1\nline2 ${SECRET}`);
+      err.name = "MultiLineError";
+      throw err;
+    },
+  );
+  server.registerTool(
+    "trailing_cause",
+    { description: "Trailing Caused by", inputSchema: z.object({}) },
+    () => {
+      const err = new Error(`outer ${SECRET}`);
+      err.name = "OuterError";
+      err.stack = `${err.name}: ${err.message}\n    at handler (/app/tool.ts:12:5)\nCaused by: InnerError: inner ${SECRET}`;
+      throw err;
+    },
+  );
+  server.registerTool(
+    "mutated_name",
+    { description: "Mutated after stack", inputSchema: z.object({}) },
+    () => {
+      const err = new Error(`secret ${SECRET}`);
+      void err.stack;
+      err.name = "RenamedError";
+      throw err;
+    },
+  );
+  instrumentMcpServer(server);
+  // Second call must not double-wrap executeToolHandler.
+  instrumentMcpServer(server);
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new ClientV1({ name: "test-client", version: "1" });
+  await client.connect(clientSide);
+  cleanups.push(() => client.close());
+  cleanups.push(() => server.close());
+
+  await client.callTool({ name: "multiline", arguments: {} });
+  await client.callTool({ name: "trailing_cause", arguments: {} });
+  await client.callTool({ name: "mutated_name", arguments: {} });
+
+  const stackOf = (name: string) => {
+    const span = exporter
+      .getFinishedSpans()
+      .find(
+        (s) =>
+          s.attributes["mcp.method.name"] === "tools/call" &&
+          s.attributes["judgment.mcp.tool_name"] === name,
+      );
+    return span?.events.find((e) => e.name === "exception")?.attributes?.[
+      "exception.stacktrace"
+    ];
+  };
+
+  const multi = String(stackOf("multiline") ?? "");
+  const trailing = String(stackOf("trailing_cause") ?? "");
+  const mutated = stackOf("mutated_name");
+
+  expect({
+    multiLeaks: multi.includes(SECRET) || multi.includes("line2"),
+    multiHasFrames: multi.includes("at "),
+    trailingLeaks: trailing.includes(SECRET) || trailing.includes("Caused by"),
+    trailingHasFrames: trailing.includes("at handler (/app/tool.ts:12:5)"),
+    mutatedOmitted: mutated === undefined,
+  }).toEqual({
+    multiLeaks: false,
+    multiHasFrames: true,
+    trailingLeaks: false,
+    trailingHasFrames: true,
+    mutatedOmitted: true,
   });
 });
 
@@ -1373,8 +1975,9 @@ describe("cancelled calls", () => {
       calls.map((s) => [
         s.attributes["judgment.mcp.outcome"],
         s.attributes["error.type"],
+        s.events.some((e) => e.name === "exception"),
       ]),
-    ).toEqual([["cancelled", undefined]]);
+    ).toEqual([["cancelled", undefined, false]]);
   });
 });
 
