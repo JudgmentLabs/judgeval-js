@@ -446,6 +446,20 @@ export class JudgmentApiClient {
     );
   }
 
+  // Hidden from the public spec while attaching files is rolled out.
+  postV1projectsTraceFilesUploads(
+    projectId: string,
+    payload: { id: string; content_type: string; size_bytes: number },
+  ) {
+    return this.postUnlisted<{
+      upload_url: string;
+      expires_in_seconds: number;
+    }>(
+      `/v1/projects/${encodeURIComponent(projectId)}/trace-files/uploads`,
+      payload,
+    );
+  }
+
   private async postUnlisted<T>(path: string, body: unknown): Promise<T> {
     const response = await fetch(`${this.baseUrl.replace(/\/+$/, "")}${path}`, {
       method: "POST",

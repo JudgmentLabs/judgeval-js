@@ -18,4 +18,4 @@ export {
 export { JudgmentBaggagePropagator } from "./baggage/JudgmentBaggagePropagator";
 export * as baggage from "./baggage";
 export * as propagation from "./propagation";
-export { Tracer } from "./Tracer";
+export { Tracer, type AttachFileOptions } from "./Tracer";
