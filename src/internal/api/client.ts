@@ -450,6 +450,7 @@ export class JudgmentApiClient {
   postV1projectsTraceFilesUploads(
     projectId: string,
     payload: { id: string; content_type: string; size_bytes: number },
+    signal: AbortSignal,
   ) {
     return this.postUnlisted<{
       upload_url: string;
@@ -457,10 +458,15 @@ export class JudgmentApiClient {
     }>(
       `/v1/projects/${encodeURIComponent(projectId)}/trace-files/uploads`,
       payload,
+      signal,
     );
   }
 
-  private async postUnlisted<T>(path: string, body: unknown): Promise<T> {
+  private async postUnlisted<T>(
+    path: string,
+    body: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
     const response = await fetch(`${this.baseUrl.replace(/\/+$/, "")}${path}`, {
       method: "POST",
       headers: {
@@ -469,6 +475,7 @@ export class JudgmentApiClient {
         "X-Organization-Id": this.organizationId,
       },
       body: JSON.stringify(body),
+      signal,
     });
     const text = await response.text();
     if (!response.ok) throw new HttpError(response.status, text);

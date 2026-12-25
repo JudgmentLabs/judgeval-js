@@ -3,7 +3,7 @@ import {
   resourceFromAttributes,
 } from "@opentelemetry/resources";
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
-import { copyFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -27,7 +27,7 @@ import { NoOpSpanProcessor } from "./processors/NoOpSpanProcessor";
 import { getTraceRuntime } from "./runtime";
 
 const TRACE_FILE_MAX_BYTES = 25 * 1024 * 1024;
-const TRACE_FILE_UPLOAD_TIMEOUT_MS = 30_000;
+const TRACE_FILE_UPLOAD_TIMEOUT_MS = 60_000;
 
 // Each running upload holds its file in memory.
 const uploadLimit = pLimit(4);
@@ -307,26 +307,26 @@ export class Tracer extends BaseTracer {
       const name = options.name ?? basename(path);
       // Checked before copying, so a huge file never fills the disk.
       if (!fits(statSync(path).size, name)) return;
-      const id = crypto.randomUUID();
       // A copy on disk, because pending uploads may add up to more than fits
-      // in memory.
-      const copy = join(tmpdir(), `judgeval-${id}`);
+      // in memory. Only this user can open the new folder.
+      const folder = mkdtempSync(join(tmpdir(), "judgeval-"));
+      const copy = join(folder, "file");
       let size: number;
       try {
         copyFileSync(path, copy);
         size = statSync(copy).size;
       } catch (error) {
-        rmSync(copy, { force: true });
+        removeCopy(folder);
         throw error;
       }
       // The file may have changed since the first check.
       if (!fits(size, name)) {
-        rmSync(copy, { force: true });
+        removeCopy(folder);
         return;
       }
 
       const file: TraceFile = {
-        id,
+        id: crypto.randomUUID(),
         name,
         content_type: options.contentType ?? guessContentType(path),
         size_bytes: size,
@@ -345,7 +345,9 @@ export class Tracer extends BaseTracer {
 
       const { _client: client, projectId } = tracer;
       const upload = uploadLimit(() =>
-        uploadTraceFile(client, projectId, file, copy),
+        uploadTraceFile(client, projectId, file, copy).finally(() =>
+          removeCopy(folder),
+        ),
       );
       pendingUploads.add(upload);
       void upload.finally(() => pendingUploads.delete(upload));
@@ -397,8 +399,8 @@ function fits(size: number, name: string): boolean {
 }
 
 /**
- * Store an attached file's bytes under the ID its span names it by. Never
- * rejects, and deletes the copy whether or not it was stored.
+ * Store an attached file's bytes under the ID its span names it by. Logs a
+ * failure instead of rejecting.
  */
 async function uploadTraceFile(
   client: JudgmentApiClient,
@@ -407,24 +409,30 @@ async function uploadTraceFile(
   copy: string,
 ): Promise<void> {
   try {
+    const signal = AbortSignal.timeout(TRACE_FILE_UPLOAD_TIMEOUT_MS);
     const body = await readFile(copy);
     const { id, content_type, size_bytes } = file;
     const { upload_url } = await client.postV1projectsTraceFilesUploads(
       projectId,
       { id, content_type, size_bytes },
+      signal,
     );
     const put = await fetch(upload_url, {
       method: "PUT",
       headers: { "Content-Type": content_type },
       body,
-      signal: AbortSignal.timeout(TRACE_FILE_UPLOAD_TIMEOUT_MS),
+      signal,
     });
     if (!put.ok) throw new Error(`Storage answered HTTP ${put.status}`);
   } catch (error) {
     Logger.warning(
       `attachFile: ${file.name} was not uploaded. Check that attaching files is enabled for your organization. ${String(error)}`,
     );
-  } finally {
-    rmSync(copy, { force: true });
   }
+}
+
+function removeCopy(folder: string): void {
+  dontThrow("Tracer.attachFile", () => {
+    rmSync(folder, { recursive: true, force: true });
+  });
 }
