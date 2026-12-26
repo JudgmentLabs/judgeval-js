@@ -348,12 +348,15 @@ export interface TestResults {
     trace_id: string | null;
     scored_at: string | null;
     passed: boolean | null;
-    checks: (Omit<CaseCheck, "rationale"> & {
+    checks: (Omit<CaseCheck, "op" | "rationale"> & {
       judge_id: string;
+      /** `null` when the check has no pass condition, so its judge only scores. */
+      op: CheckOp | null;
       /** The case check's rationale at the run's test suite version. */
       rationale: string | null;
       judge_output: unknown;
-      passed: boolean;
+      /** `null` when the check has no pass condition. */
+      passed: boolean | null;
       reason: string | null;
       error_message: string | null;
       /** The judge's name, or `null` if the judge was deleted. */
@@ -802,7 +805,7 @@ export class TestRunsFactory extends ProjectTestSuitesClient {
    * `timeoutSeconds` after the last one was played, which usually means a
    * case produced no trace.
    *
-   * A case with no checks has `passed` `null`: it neither passed nor failed.
+   * A case with no pass condition has `passed` `null`: it neither passed nor failed.
    *
    * @example
    * ```typescript
