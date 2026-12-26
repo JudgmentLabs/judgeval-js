@@ -355,16 +355,23 @@ export class JudgmentTracerProvider implements TracerProvider {
    * clear state.
    */
   async shutdown(): Promise<void> {
+    const shuttingDown = Array.from(this._tracers);
     const results = await Promise.allSettled(
-      Array.from(this._tracers).map((t) => t._tracerProvider.shutdown()),
+      shuttingDown.map((t) => t._tracerProvider.shutdown()),
     );
     for (const r of results) {
       if (r.status === "rejected") {
         Logger.error(`shutdown failed: ${String(r.reason)}`);
       }
     }
+    // Clear only the tracers we shut down, before awaiting uploads. A pending
+    // upload already holds its own client, so it needs no tracer, and
+    // `Tracer.init()` may activate a replacement during the wait that this
+    // shutdown must not deactivate.
+    for (const tracer of shuttingDown) {
+      this._tracers.delete(tracer);
+      if (this._activeTracer === tracer) this._activeTracer = null;
+    }
     await Promise.all(this._pendingUploads);
-    this._activeTracer = null;
-    this._tracers.clear();
   }
 }

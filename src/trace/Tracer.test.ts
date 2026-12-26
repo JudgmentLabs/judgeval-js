@@ -147,3 +147,33 @@ test("attached files are named on the span and uploaded by the flush", async () 
     await rm(folder, { recursive: true });
   }
 });
+
+test("shutdown keeps a tracer initialized while it waits for an upload", async () => {
+  const provider = JudgmentTracerProvider.getInstance();
+  const before = provider.getActiveTracer();
+  const leaving = await Tracer.init({
+    spanProcessors: [new SimpleSpanProcessor(new InMemorySpanExporter())],
+  });
+  let releaseUpload = () => {};
+  provider.trackUpload(
+    new Promise<void>((resolve) => (releaseUpload = resolve)),
+  );
+
+  const shuttingDown = provider.shutdown();
+  // A replacement tracer comes up while shutdown is still waiting for the
+  // upload; shutdown must not deactivate it.
+  const replacement = await Tracer.init({
+    spanProcessors: [new SimpleSpanProcessor(new InMemorySpanExporter())],
+  });
+  releaseUpload();
+  await shuttingDown;
+
+  try {
+    expect(provider.getActiveTracer()).toBe(replacement);
+  } finally {
+    provider.deregister(replacement);
+    provider.restoreActive(before);
+    await replacement._tracerProvider.shutdown();
+    await leaving._tracerProvider.shutdown();
+  }
+});
