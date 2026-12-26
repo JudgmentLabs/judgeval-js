@@ -367,9 +367,10 @@ export interface TestResults {
       duration_ms: number | null;
     })[];
     /**
-     * Numbers measured for the case, by name: `duration_ms`, `cost_usd`,
-     * `total_tokens`, `llm_calls` and `tool_calls` where the platform could
-     * measure them, and what its Code judges recorded.
+     * Numbers measured for the case, by name: `judgment.duration_ms`,
+     * `judgment.cost_usd`, `judgment.total_tokens`, `judgment.llm_calls` and
+     * `judgment.tool_calls` where the platform could measure them, and what its
+     * Code judges recorded.
      */
     metrics: Record<string, number>;
   }[];
@@ -417,7 +418,19 @@ function comparisonParts(
       `${signed(String(points))} pts`,
     ]);
   }
+  const byName = new Map(comparison.metrics.map((m) => [m.name, m]));
   for (const metric of comparison.metrics) {
+    // The API also lists built-in metrics under their earlier, unprefixed
+    // names. A judge's own metric of that name has other values, so it stays.
+    const prefixed = byName.get(`judgment.${metric.name}`);
+    if (
+      prefixed &&
+      metric.rollup === prefixed.rollup &&
+      metric.cases_compared === prefixed.cases_compared &&
+      metric.value === prefixed.value &&
+      metric.baseline_value === prefixed.baseline_value
+    )
+      continue;
     const change =
       metric.delta_pct === null
         ? signed(metricValue(metric.delta))
