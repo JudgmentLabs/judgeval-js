@@ -53,6 +53,13 @@ const failedCase = {
       error_message: null,
     },
     { judge_id: "j2", op: "eq", expected: 1, passed: true },
+    {
+      judge_id: "j3",
+      op: null,
+      expected: null,
+      judge_output: 0.4,
+      passed: null,
+    },
   ],
 } as unknown as CaseResult;
 const results = [
@@ -68,7 +75,7 @@ describe("a suite's result", () => {
       summary("Baseline", results, caseNames, [["run", "https://app/r1"]]),
     ).toBe(
       [
-        "Baseline: 1 passed, 1 failed, 1 with no checks, 3 total",
+        "Baseline: 1 passed, 1 failed, 1 with no pass condition, 3 total",
         "  FAILED Greets back",
         "    Replied: expected eq Replied, got Silent",
         "      The agent said nothing",
@@ -97,6 +104,25 @@ describe("a suite's result", () => {
     expect(failedCheckLines(failedCase)).toEqual([
       "Replied: expected eq Replied, got Silent",
       "  The agent said nothing",
+    ]);
+  });
+
+  test("a judge without a pass condition is listed only when it errored", () => {
+    const errored = {
+      ...failedCase,
+      checks: [
+        {
+          judge_id: "j3",
+          op: null,
+          expected: null,
+          passed: false,
+          error_message: "Timed out",
+        },
+      ],
+    } as unknown as CaseResult;
+
+    expect(failedCheckLines(errored)).toEqual([
+      "j3: expected a result, got Timed out",
     ]);
   });
 });

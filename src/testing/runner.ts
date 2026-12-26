@@ -388,12 +388,15 @@ function failedCases(
     .map((result) => ({
       name: caseNames.get(result.case_id) ?? result.case_id,
       checks: result.checks
-        .filter((check) => !check.passed)
+        .filter((check) => check.passed === false)
         .map((check) => {
           const judge = check.judge_name || check.judge_id;
           const got = check.error_message || shown(check.judge_output);
+          const wanted = check.op
+            ? `${check.op} \`${shown(check.expected)}\``
+            : "a result";
           return {
-            expected: `${judge}: expected ${check.op} \`${shown(check.expected)}\`, got \`${got}\``,
+            expected: `${judge}: expected ${wanted}, got \`${got}\``,
             reason: check.reason ?? "",
           };
         }),
@@ -407,7 +410,7 @@ export function report(
   caseNames: Map<string, string>,
   links: Link[],
 ): string {
-  // A case with no checks has passed null: it neither passed nor failed.
+  // A case with no pass condition has passed null: it neither passed nor failed.
   const passed = results.filter((result) => result.passed === true).length;
   const linked = links
     .map(([label, target]) =>
@@ -439,7 +442,7 @@ export function summary(
   const unchecked = results.length - passed - failed;
   const counts =
     `${passed} passed, ${failed} failed` +
-    (unchecked ? `, ${unchecked} with no checks` : "");
+    (unchecked ? `, ${unchecked} with no pass condition` : "");
   const lines = [`${name}: ${counts}, ${results.length} total`];
   for (const failedCase of failedCases(results, caseNames)) {
     lines.push(`  FAILED ${failedCase.name}`);
