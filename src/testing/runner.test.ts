@@ -338,6 +338,15 @@ test("with a baseline, the report compares each metric with it, or says there is
     pass_rate: { value: 0.625, baseline_value: 0.5 },
     metrics: [
       {
+        name: "judgment.cost_usd",
+        rollup: "sum",
+        cases_compared: 2,
+        value: 0.0123,
+        baseline_value: 0.01,
+        delta: 0.0023,
+        delta_pct: 0.125,
+      },
+      {
         name: "cost_usd",
         rollup: "sum",
         cases_compared: 2,
@@ -416,7 +425,7 @@ test("with a baseline, the report compares each metric with it, or says there is
       "| Metric | This run | Baseline | Change |",
       "|---|---|---|---|",
       "| Pass rate | 63% | 50% | +13 pts |",
-      "| cost_usd (sum) | 0.0123 | 0.01 | +13% |",
+      "| judgment.cost_usd (sum) | 0.0123 | 0.01 | +13% |",
       "| P(success \\| retry) (mean) | 2.5 | 0 | +2.5 |",
       "",
       "Newly failing: Greets back",
@@ -444,7 +453,7 @@ test("with a baseline, the report compares each metric with it, or says there is
       ...head,
       "  Compared with the baseline run over 2 cases: https://app/runs/r0",
       "    Pass rate: 63% (baseline 50%, +13 pts)",
-      "    cost_usd (sum): 0.0123 (baseline 0.01, +13%)",
+      "    judgment.cost_usd (sum): 0.0123 (baseline 0.01, +13%)",
       "    P(success | retry) (mean): 2.5 (baseline 0, +2.5)",
       "    Newly failing: Greets back",
     ].join("\n"),
