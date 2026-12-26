@@ -418,10 +418,19 @@ function comparisonParts(
       `${signed(String(points))} pts`,
     ]);
   }
-  const metricNames = new Set(comparison.metrics.map(({ name }) => name));
+  const byName = new Map(comparison.metrics.map((m) => [m.name, m]));
   for (const metric of comparison.metrics) {
-    // The API also lists built-in metrics under their earlier, unprefixed names.
-    if (metricNames.has(`judgment.${metric.name}`)) continue;
+    // The API also lists built-in metrics under their earlier, unprefixed
+    // names. A judge's own metric of that name has other values, so it stays.
+    const prefixed = byName.get(`judgment.${metric.name}`);
+    if (
+      prefixed &&
+      metric.rollup === prefixed.rollup &&
+      metric.cases_compared === prefixed.cases_compared &&
+      metric.value === prefixed.value &&
+      metric.baseline_value === prefixed.baseline_value
+    )
+      continue;
     const change =
       metric.delta_pct === null
         ? signed(metricValue(metric.delta))
