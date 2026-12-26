@@ -22,9 +22,11 @@ const CONTENT_TYPES: Record<string, string> = {
   ".parquet": "application/vnd.apache.parquet",
 };
 
-/** The MIME type a file name's extension suggests. */
-export function guessContentType(filename: string): string {
+/** The MIME type suggested by the first file name with a known extension. */
+export function guessContentType(...filenames: string[]): string {
   return (
-    CONTENT_TYPES[extname(filename).toLowerCase()] ?? "application/octet-stream"
+    filenames
+      .map((filename) => CONTENT_TYPES[extname(filename).toLowerCase()])
+      .find((type) => type !== undefined) ?? "application/octet-stream"
   );
 }

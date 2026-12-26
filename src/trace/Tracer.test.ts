@@ -7,6 +7,7 @@ import {
   SimpleSpanProcessor,
 } from "@opentelemetry/sdk-trace-base";
 import { AttributeKeys } from "../JudgmentAttributeKeys";
+import { BaseTracer } from "./BaseTracer";
 import { JudgmentTracerProvider } from "./JudgmentTracerProvider";
 import { Tracer } from "./Tracer";
 
@@ -113,7 +114,8 @@ test("attached files are named on the span and uploaded by the flush", async () 
       Tracer.attachFile(empty);
       Tracer.attachFile(join(folder, "missing.txt"));
     })();
-    await Tracer.forceFlush();
+    // Integrations flush through the base class.
+    await BaseTracer.forceFlush();
 
     const span = exporter.getFinishedSpans().find((s) => s.name === "agent");
     const files = JSON.parse(

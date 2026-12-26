@@ -31,7 +31,6 @@ const TRACE_FILE_UPLOAD_TIMEOUT_MS = 60_000;
 
 // Each running upload holds its file in memory.
 const uploadLimit = pLimit(4);
-const pendingUploads = new Set<Promise<void>>();
 
 interface TraceFile {
   id: string;
@@ -328,7 +327,7 @@ export class Tracer extends BaseTracer {
       const file: TraceFile = {
         id: crypto.randomUUID(),
         name,
-        content_type: options.contentType ?? guessContentType(path),
+        content_type: options.contentType ?? guessContentType(name, path),
         size_bytes: size,
       };
       const files = tracer
@@ -344,49 +343,14 @@ export class Tracer extends BaseTracer {
       );
 
       const { _client: client, projectId } = tracer;
-      const upload = uploadLimit(() =>
-        uploadTraceFile(client, projectId, file, copy).finally(() =>
-          removeCopy(folder),
+      JudgmentTracerProvider.getInstance().trackUpload(
+        uploadLimit(() =>
+          uploadTraceFile(client, projectId, file, copy).finally(() =>
+            removeCopy(folder),
+          ),
         ),
       );
-      pendingUploads.add(upload);
-      void upload.finally(() => pendingUploads.delete(upload));
     });
-  }
-
-  /**
-   * Flush all pending spans to the export endpoint, and wait for files
-   * attached with {@link Tracer.attachFile} to finish uploading.
-   *
-   * Call this before your process exits to ensure everything is sent.
-   *
-   * @example
-   * ```typescript
-   * await Tracer.forceFlush();
-   * ```
-   */
-  static override async forceFlush(): Promise<void> {
-    try {
-      await super.forceFlush();
-    } finally {
-      await Promise.all(pendingUploads);
-    }
-  }
-
-  /**
-   * Shut down the tracer, sending pending spans and attached files first.
-   *
-   * @example
-   * ```typescript
-   * await Tracer.shutdown();
-   * ```
-   */
-  static override async shutdown(): Promise<void> {
-    try {
-      await super.shutdown();
-    } finally {
-      await Promise.all(pendingUploads);
-    }
   }
 }
 
