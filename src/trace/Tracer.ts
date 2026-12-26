@@ -3,9 +3,17 @@ import {
   resourceFromAttributes,
 } from "@opentelemetry/resources";
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { copyFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { AttributeKeys } from "../JudgmentAttributeKeys";
 import { JUDGMENT_API_KEY, JUDGMENT_API_URL, JUDGMENT_ORG_ID } from "../env";
 import { JudgmentApiClient } from "../internal/api";
+import { guessContentType } from "../utils/content-type";
+import { dontThrow } from "../utils/dont-throw";
 import { Logger } from "../utils/logger";
+import { pLimit } from "../utils/p-limit";
 import { resolveProjectId } from "../utils/resolve-project-id";
 import { safeStringify } from "../utils/serializer";
 import { VERSION } from "../version";
@@ -16,6 +24,28 @@ import { JudgmentSpanExporter } from "./exporters/JudgmentSpanExporter";
 import { NoOpSpanExporter } from "./exporters/NoOpSpanExporter";
 import { JudgmentSpanProcessor } from "./processors/JudgmentSpanProcessor";
 import { NoOpSpanProcessor } from "./processors/NoOpSpanProcessor";
+import { getTraceRuntime } from "./runtime";
+
+const TRACE_FILE_MAX_BYTES = 25 * 1024 * 1024;
+const TRACE_FILE_UPLOAD_TIMEOUT_MS = 60_000;
+
+// Each running upload holds its file in memory.
+const uploadLimit = pLimit(4);
+
+interface TraceFile {
+  id: string;
+  name: string;
+  content_type: string;
+  size_bytes: number;
+}
+
+/** Options for {@link Tracer.attachFile}. */
+export interface AttachFileOptions {
+  /** The name to show. Defaults to the file's own name. */
+  name?: string;
+  /** The MIME type. Guessed from the file extension by default. */
+  contentType?: string;
+}
 
 /**
  * Concrete tracer implementation for Node.js applications.
@@ -239,4 +269,134 @@ export class Tracer extends BaseTracer {
     }
     return this._spanProcessor;
   }
+
+  /**
+   * Attach a file your agent produced to the current trace.
+   *
+   * The file is listed on the trace, and judges that score the trace can read
+   * it. Works the same in production and in test runs. The file is copied
+   * right away, so you can change or delete it afterwards, and it uploads in
+   * the background. If the upload fails, a warning is logged and the trace
+   * lists the file as missing.
+   *
+   * Call this inside a span. Attaching files must be enabled for your
+   * organization. Needs a filesystem, so it is not in `judgeval/workers`.
+   *
+   * @param path - The file to attach, at most 25 MiB.
+   * @param options - The name and MIME type to use instead of the defaults.
+   *
+   * @example
+   * ```typescript
+   * const writeReport = Tracer.observe(async (question: string) => {
+   *   const path = await buildReport(question);
+   *   Tracer.attachFile(path);
+   *   return "Report ready";
+   * });
+   * ```
+   */
+  static attachFile(path: string, options: AttachFileOptions = {}): void {
+    dontThrow("Tracer.attachFile", () => {
+      const tracer = getTraceRuntime().getActiveTracer();
+      if (!tracer?.projectId || !tracer._client) return;
+      const span = Tracer.getCurrentSpan();
+      if (!span?.isRecording()) {
+        Logger.warning("attachFile: no active span; ignoring");
+        return;
+      }
+      const name = options.name ?? basename(path);
+      // Checked before copying, so a huge file never fills the disk.
+      if (!fits(statSync(path).size, name)) return;
+      // A copy on disk, because pending uploads may add up to more than fits
+      // in memory. Only this user can open the new folder.
+      const folder = mkdtempSync(join(tmpdir(), "judgeval-"));
+      const copy = join(folder, "file");
+      let size: number;
+      try {
+        copyFileSync(path, copy);
+        size = statSync(copy).size;
+      } catch (error) {
+        removeCopy(folder);
+        throw error;
+      }
+      // The file may have changed since the first check.
+      if (!fits(size, name)) {
+        removeCopy(folder);
+        return;
+      }
+
+      const file: TraceFile = {
+        id: crypto.randomUUID(),
+        name,
+        content_type: options.contentType ?? guessContentType(name, path),
+        size_bytes: size,
+      };
+      const files = tracer
+        .getSpanProcessor()
+        .stateAppend(
+          span.spanContext(),
+          AttributeKeys.JUDGMENT_TRACE_FILES,
+          file,
+        );
+      span.setAttribute(
+        AttributeKeys.JUDGMENT_TRACE_FILES,
+        JSON.stringify(files),
+      );
+
+      const { _client: client, projectId } = tracer;
+      JudgmentTracerProvider.getInstance().trackUpload(
+        uploadLimit(() =>
+          uploadTraceFile(client, projectId, file, copy).finally(() =>
+            removeCopy(folder),
+          ),
+        ),
+      );
+    });
+  }
+}
+
+function fits(size: number, name: string): boolean {
+  if (size > 0 && size <= TRACE_FILE_MAX_BYTES) return true;
+  Logger.warning(
+    `attachFile: ${name} is empty or larger than 25 MiB; ignoring`,
+  );
+  return false;
+}
+
+/**
+ * Store an attached file's bytes under the ID its span names it by. Logs a
+ * failure instead of rejecting.
+ */
+async function uploadTraceFile(
+  client: JudgmentApiClient,
+  projectId: string,
+  file: TraceFile,
+  copy: string,
+): Promise<void> {
+  try {
+    const signal = AbortSignal.timeout(TRACE_FILE_UPLOAD_TIMEOUT_MS);
+    const body = await readFile(copy);
+    const { id, content_type, size_bytes } = file;
+    const { upload_url } = await client.postV1projectsTraceFilesUploads(
+      projectId,
+      { id, content_type, size_bytes },
+      signal,
+    );
+    const put = await fetch(upload_url, {
+      method: "PUT",
+      headers: { "Content-Type": content_type },
+      body,
+      signal,
+    });
+    if (!put.ok) throw new Error(`Storage answered HTTP ${put.status}`);
+  } catch (error) {
+    Logger.warning(
+      `attachFile: ${file.name} was not uploaded. Check that attaching files is enabled for your organization. ${String(error)}`,
+    );
+  }
+}
+
+function removeCopy(folder: string): void {
+  dontThrow("Tracer.attachFile", () => {
+    rmSync(folder, { recursive: true, force: true });
+  });
 }

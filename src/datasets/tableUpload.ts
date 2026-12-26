@@ -18,6 +18,7 @@ import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, posix, resolve } from "node:path";
 import { Example } from "../data/Example";
 import { HttpError, type JudgmentApiClient } from "../internal/api/client";
+import { guessContentType } from "../utils/content-type";
 import { pLimit } from "../utils/p-limit";
 import { atifSnapshot, isAtif } from "./atif";
 import type { Dataset } from "./Dataset";
@@ -403,28 +404,6 @@ function toJsonValue(value: unknown): unknown {
 
 // Reading linked files -----------------------------------------------------
 
-const CONTENT_TYPES: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".svg": "image/svg+xml",
-  ".pdf": "application/pdf",
-  ".json": "application/json",
-  ".jsonl": "application/jsonl",
-  ".txt": "text/plain",
-  ".md": "text/markdown",
-  ".csv": "text/csv",
-  ".html": "text/html",
-  ".xml": "application/xml",
-  ".mp3": "audio/mpeg",
-  ".wav": "audio/wav",
-  ".mp4": "video/mp4",
-  ".zip": "application/zip",
-  ".parquet": "application/vnd.apache.parquet",
-};
-
 function contentType(filename: string, reported?: string | null): string {
   const type = reported?.split(";")[0];
   if (
@@ -434,9 +413,7 @@ function contentType(filename: string, reported?: string | null): string {
   ) {
     return reported;
   }
-  return (
-    CONTENT_TYPES[extname(filename).toLowerCase()] ?? "application/octet-stream"
-  );
+  return guessContentType(filename);
 }
 
 const tooLarge = (size: number) =>
